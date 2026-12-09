@@ -46,6 +46,14 @@ $RECYCLE.BIN/
 # Model caches and temporary artifacts
 models/
 huggingface/
+.rorishper_staging/
+.rorishper_backup/
+.rorishper_update_pending.json
+.rorishper_launch_ok
+.rorishper_update_notice.json
+settings.v1.backup.json
+settings.corrupt.backup.json
+.pytest_cache/
 
 # Temporary test / preview images
 test_*.png

@@ -1,0 +1,218 @@
+"""PySide6 UI, visualizer, floating overlay, animation interruption, and controller integration tests."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QCloseEvent, QImage, QPainter
+from PySide6.QtWidgets import QApplication
+
+from rorishper.app.controller import AppController
+from rorishper.config.settings import SettingsManager
+from rorishper.constants import ANIMATION_STYLES
+from rorishper.ui.styles.theme import load_stylesheet
+from rorishper.ui.widgets.audio_visualizer import AudioVisualizerWidget
+from rorishper.ui.widgets.floating_overlay import FloatingOverlay
+
+
+class FakeTranscriptionService:
+    """Deterministic test double preserving TranscriptionService signal surface."""
+
+    def __init__(self) -> None:
+        from PySide6.QtCore import QObject, Signal
+
+        class _Emitter(QObject):
+            status_changed = Signal(str, str)
+            state_changed = Signal(str)
+            overlay_status = Signal(str, str)
+            download_progress = Signal(str, int, str)
+            model_loaded = Signal(str, str, str)
+            model_error = Signal(str)
+            model_unloaded = Signal()
+            transcription_ready = Signal(str, str, str, int)
+            transcription_error = Signal(str, int)
+
+        self._e = _Emitter()
+        self.status_changed = self._e.status_changed
+        self.state_changed = self._e.state_changed
+        self.overlay_status = self._e.overlay_status
+        self.download_progress = self._e.download_progress
+        self.model_loaded = self._e.model_loaded
+        self.model_error = self._e.model_error
+        self.model_unloaded = self._e.model_unloaded
+        self.transcription_ready = self._e.transcription_ready
+        self.transcription_error = self._e.transcription_error
+
+        self.desired_model = "large-v3-turbo"
+        self.language = "auto"
+        self.loaded_model: str | None = None
+        self.device: str | None = None
+        self.load_requests: list[tuple[str, bool]] = []
+        self.unload_requests = 0
+
+    def is_cuda_available(self) -> bool:
+        return True
+
+    def get_cache_root(self) -> str:
+        return "C:/Users/test/.cache/huggingface/hub"
+
+    def set_desired_model(self, model_name: str) -> None:
+        self.desired_model = model_name
+
+    def set_language(self, lang: str) -> None:
+        self.language = lang
+
+    def request_load(self, model_name: str, force: bool = False, quiet_status: bool = False) -> bool:
+        self.load_requests.append((model_name, force))
+        return True
+
+    def is_ready(self) -> bool:
+        return self.loaded_model is not None
+
+    def is_busy(self) -> bool:
+        return False
+
+    def has_model(self) -> bool:
+        return self.loaded_model is not None
+
+    def get_loaded_model_name(self) -> str | None:
+        return self.loaded_model
+
+    def get_device_used(self) -> str | None:
+        return self.device
+
+    def request_unload(self) -> None:
+        self.unload_requests += 1
+        self.loaded_model = None
+        self.device = None
+        self.model_unloaded.emit()
+
+    def ensure_alive(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+
+class PySide6UITests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._app = QApplication.instance() or QApplication([])
+        qss = load_stylesheet()
+        if qss:
+            cls._app.setStyleSheet(qss)
+
+    def test_visualizer_renders_all_styles_and_states_without_error(self) -> None:
+        viz = AudioVisualizerWidget()
+        viz.resize(380, 120)
+        viz.show()
+        self._app.processEvents()
+
+        for style in ("waveform", "bars", "ribbon"):
+            viz.set_style_key(style)
+            for state in ("ready", "listening", "transcribing", "loading", "sleeping", "error", "done"):
+                viz.set_state(state)
+                viz.set_rms(0.65 if state == "listening" else 0.0)
+                img = QImage(380, 120, QImage.Format.Format_ARGB32_Premultiplied)
+                img.fill(Qt.GlobalColor.transparent)
+                viz.render(img)
+                self.assertFalse(img.isNull())
+
+        # Verify timer pauses cleanly when hidden
+        viz.hide()
+        self._app.processEvents()
+        self.assertFalse(viz._timer.isActive())
+        viz.close()
+
+    def test_floating_overlay_show_interrupt_and_opaque_fallback(self) -> None:
+        for fallback in (False, True):
+            overlay = FloatingOverlay(force_opaque_fallback=fallback)
+            overlay.show_status("Listening — release to finish", mode="listening", style_key="ribbon")
+            self._app.processEvents()
+            self.assertTrue(overlay.isVisible())
+            self.assertEqual(overlay.is_translucent, not fallback)
+
+            # Rapid interruption: start fade out then immediately re-show
+            overlay.hide_animated()
+            self._app.processEvents()
+            overlay.show_status("Transcribing…", mode="transcribing", style_key="bars")
+            self._app.processEvents()
+            self.assertTrue(overlay.isVisible())
+            self.assertFalse(overlay._fading_out)
+
+            overlay.hide_immediate()
+            self.assertFalse(overlay.isVisible())
+            overlay.close()
+
+    def test_controller_navigation_settings_persistence_and_tray_minimize(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "settings.json"
+            bak_path = root / "settings.v1.backup.json"
+            mgr = SettingsManager(config_path=cfg_path, backup_path=bak_path)
+
+            fake_trans = FakeTranscriptionService()
+            with (
+                patch("rorishper.app.controller.TranscriptionService", return_value=fake_trans),
+                patch("rorishper.app.controller.UpdateService.check_updates_async"),
+            ):
+                ctrl = AppController(app=self._app, instance_guard=None, settings_manager=mgr)
+                win = ctrl.window
+                win.show()
+                self._app.processEvents()
+
+                # Simulate model load completion
+                fake_trans.loaded_model = "large-v3-turbo"
+                fake_trans.device = "cuda"
+                fake_trans.model_loaded.emit("large-v3-turbo", "cuda", "")
+                self._app.processEvents()
+                self.assertEqual(ctrl.state_mgr.state, "ready")
+
+                # Rapid page switching back and forth across all pages
+                for page in ("history", "settings", "about", "home", "settings", "history", "home"):
+                    win.navigate_to(page, animate=True)
+                    self._app.processEvents()
+                self.assertEqual(win.stack.currentWidget(), win.home_page)
+
+                # Simulate transcription result -> updates Home & History
+                ctrl.settings.update(paste=False)
+                fake_trans.transcription_ready.emit("Hello Rorishper", "English", "cuda", 0)
+                self._app.processEvents()
+                self.assertEqual(win.home_page._transcript_edit.toPlainText(), "Hello Rorishper")
+                self.assertEqual(win.history_page.entry_count(), 1)
+
+                # Change settings via SettingsPage controls and confirm persistence
+                win.navigate_to("settings", animate=False)
+                win.settings_page.style_selector.set_selected(ANIMATION_STYLES[2], emit=True)
+                win.settings_page.model_combo.setCurrentText("small")
+                win.settings_page.idle_switch.setChecked(False)
+                self._app.processEvents()
+
+                reloaded = SettingsManager(config_path=cfg_path, backup_path=bak_path)
+                self.assertEqual(reloaded.animation_style, ANIMATION_STYLES[2])
+                self.assertEqual(reloaded.model, "small")
+                self.assertFalse(reloaded.idle_unload)
+
+                # Close minimizes to tray when tray is available
+                if ctrl.tray.is_available():
+                    ev = QCloseEvent()
+                    win.closeEvent(ev)
+                    self.assertFalse(ev.isAccepted())
+
+                # Verify sizes & resize stability
+                win.resize(1100, 740)
+                self._app.processEvents()
+                win.resize(760, 540)
+                self._app.processEvents()
+
+                ctrl.shutdown()
+                win.prepare_force_quit()
+                win.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

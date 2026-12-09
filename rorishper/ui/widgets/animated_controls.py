@@ -1,0 +1,833 @@
+"""Custom animated PySide6 controls: switches, buttons, keycap triggers, segmented selector, update banner."""
+
+from __future__ import annotations
+
+import math
+
+from PySide6.QtCore import (
+    QEasingCurve,
+    Property,
+    QPointF,
+    QPropertyAnimation,
+    QRectF,
+    QSize,
+    Qt,
+    QVariantAnimation,
+    Signal,
+)
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QStyle,
+    QStyleOptionComboBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from rorishper.config.settings import nice_key, sort_hotkey_tokens
+from rorishper.ui.styles.theme import Palette, svg_icon, svg_pixmap, ui_font
+
+
+def _mix_color(c1: QColor, c2: QColor, t: float) -> QColor:
+    u = max(0.0, min(1.0, t))
+    return QColor(
+        round(c1.red() + (c2.red() - c1.red()) * u),
+        round(c1.green() + (c2.green() - c1.green()) * u),
+        round(c1.blue() + (c2.blue() - c1.blue()) * u),
+        round(c1.alpha() + (c2.alpha() - c1.alpha()) * u),
+    )
+
+
+class AnimatedToggleSwitch(QAbstractButton):
+    """Smooth pill toggle switch painted with QPainter and QPropertyAnimation."""
+
+    def __init__(self, parent: QWidget | None = None, checked: bool = False):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setChecked(checked)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(44, 24)
+        self._thumb_progress = 1.0 if checked else 0.0
+        self._hover_progress = 0.0
+
+        self._thumb_anim = QPropertyAnimation(self, b"thumbProgress", self)
+        self._thumb_anim.setDuration(170)
+        self._thumb_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self._hover_anim = QPropertyAnimation(self, b"hoverProgress", self)
+        self._hover_anim.setDuration(140)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self.toggled.connect(self._animate_to_checked)
+
+    @Property(float)
+    def thumbProgress(self) -> float:
+        return self._thumb_progress
+
+    @thumbProgress.setter
+    def thumbProgress(self, val: float) -> None:
+        self._thumb_progress = float(val)
+        self.update()
+
+    @Property(float)
+    def hoverProgress(self) -> float:
+        return self._hover_progress
+
+    @hoverProgress.setter
+    def hoverProgress(self, val: float) -> None:
+        self._hover_progress = float(val)
+        self.update()
+
+    def _animate_to_checked(self, checked: bool) -> None:
+        self._thumb_anim.stop()
+        self._thumb_anim.setStartValue(self._thumb_progress)
+        self._thumb_anim.setEndValue(1.0 if checked else 0.0)
+        self._thumb_anim.start()
+
+    def sync_checked(self, checked: bool) -> None:
+        """Update toggle state programmatically without firing toggled or jerky snap."""
+        was_blocked = self.blockSignals(True)
+        self.setChecked(checked)
+        self.blockSignals(was_blocked)
+        self._animate_to_checked(checked)
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover_progress)
+        self._hover_anim.setEndValue(1.0)
+        self._hover_anim.start()
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover_progress)
+        self._hover_anim.setEndValue(0.0)
+        self._hover_anim.start()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
+        radius = rect.height() / 2.0
+
+        off_bg = _mix_color(QColor("#1F2536"), QColor("#272E43"), self._hover_progress)
+        on_bg = _mix_color(QColor(Palette.ACCENT_PRIMARY), QColor(Palette.ACCENT_HOVER), self._hover_progress)
+        track_col = _mix_color(off_bg, on_bg, self._thumb_progress)
+
+        if not self.isEnabled():
+            track_col.setAlpha(110)
+
+        border_col = _mix_color(QColor("#2D3650"), QColor("#9184F7"), self._thumb_progress)
+        painter.setPen(QPen(border_col, 1.0))
+        painter.setBrush(track_col)
+        painter.drawRoundedRect(rect, radius, radius)
+
+        # Thumb
+        margin = 3.0
+        thumb_d = rect.height() - 2.0 * margin
+        if self.isDown():
+            thumb_w = thumb_d + 3.0
+        else:
+            thumb_w = thumb_d
+        travel = rect.width() - 2.0 * margin - thumb_w
+        tx = rect.left() + margin + travel * self._thumb_progress
+        ty = rect.top() + margin
+
+        thumb_col = QColor("#F7F8FC" if self.isEnabled() else "#9BA2B5")
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(thumb_col)
+        painter.drawRoundedRect(QRectF(tx, ty, thumb_w, thumb_d), thumb_d / 2.0, thumb_d / 2.0)
+        painter.end()
+
+
+class AnimatedButton(QPushButton):
+    """Button with smooth hover/press interpolation and crisp optional SVG icon."""
+
+    def __init__(
+        self,
+        text: str = "",
+        variant: str = "secondary",
+        icon_name: str | None = None,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(text, parent)
+        self._variant = variant
+        self._icon_name = icon_name
+        self._hover = 0.0
+        self._press = 0.0
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(32)
+        self.setFont(ui_font(9.5, QFontWeightMedium()))
+
+        self._hover_anim = QPropertyAnimation(self, b"hoverLevel", self)
+        self._hover_anim.setDuration(140)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self._press_anim = QPropertyAnimation(self, b"pressLevel", self)
+        self._press_anim.setDuration(90)
+        self._press_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        if icon_name:
+            self._update_icon()
+
+    def _update_icon(self) -> None:
+        if not self._icon_name:
+            return
+        col = Palette.TEXT_PRIMARY if self._variant in ("primary", "danger") else Palette.TEXT_SECONDARY
+        self.setIcon(svg_icon(self._icon_name, color=col, size=15))
+        self.setIconSize(QSize(15, 15))
+
+    def set_variant(self, variant: str, icon_name: str | None = None) -> None:
+        self._variant = variant
+        if icon_name is not None:
+            self._icon_name = icon_name
+        self._update_icon()
+        self.update()
+
+    @Property(float)
+    def hoverLevel(self) -> float:
+        return self._hover
+
+    @hoverLevel.setter
+    def hoverLevel(self, val: float) -> None:
+        self._hover = float(val)
+        self.update()
+
+    @Property(float)
+    def pressLevel(self) -> float:
+        return self._press
+
+    @pressLevel.setter
+    def pressLevel(self, val: float) -> None:
+        self._press = float(val)
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover)
+        self._hover_anim.setEndValue(1.0)
+        self._hover_anim.start()
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover)
+        self._hover_anim.setEndValue(0.0)
+        self._hover_anim.start()
+
+    def mousePressEvent(self, event) -> None:
+        super().mousePressEvent(event)
+        if self.isEnabled():
+            self._press_anim.stop()
+            self._press_anim.setStartValue(self._press)
+            self._press_anim.setEndValue(1.0)
+            self._press_anim.start()
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        self._press_anim.stop()
+        self._press_anim.setStartValue(self._press)
+        self._press_anim.setEndValue(0.0)
+        self._press_anim.start()
+
+    def sizeHint(self) -> QSize:
+        base = super().sizeHint()
+        return QSize(max(base.width() + 20, 74), max(base.height(), 32))
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        if self._variant == "primary":
+            bg_rest, bg_hov, bg_prs = QColor(Palette.ACCENT_PRIMARY), QColor(Palette.ACCENT_HOVER), QColor(Palette.ACCENT_PRESSED)
+            bd_rest, bd_hov = QColor("#8D7FF5"), QColor("#A99CF6")
+            fg_col = QColor("#FFFFFF")
+        elif self._variant == "danger":
+            bg_rest, bg_hov, bg_prs = QColor("#3A1D24"), QColor("#4A242D"), QColor("#2D161C")
+            bd_rest, bd_hov = QColor("#7C3942"), QColor("#EF6461")
+            fg_col = QColor("#FCA5A5")
+        elif self._variant == "ghost":
+            bg_rest, bg_hov, bg_prs = QColor(27, 32, 48, 0), QColor("#1B2030"), QColor("#151926")
+            bd_rest, bd_hov = QColor(39, 47, 70, 0), QColor("#29324A")
+            fg_col = _mix_color(QColor(Palette.TEXT_SECONDARY), QColor(Palette.TEXT_PRIMARY), self._hover)
+        else:  # secondary
+            bg_rest, bg_hov, bg_prs = QColor(Palette.BG_CONTROL), QColor(Palette.BG_CONTROL_HOVER), QColor(Palette.BG_CONTROL_PRESSED)
+            bd_rest, bd_hov = QColor(Palette.BORDER_CONTROL), QColor("#424C6F")
+            fg_col = QColor(Palette.TEXT_PRIMARY)
+
+        bg = _mix_color(bg_rest, bg_hov, self._hover)
+        bg = _mix_color(bg, bg_prs, self._press)
+        bd = _mix_color(bd_rest, bd_hov, self._hover)
+
+        if not self.isEnabled():
+            bg.setAlpha(120)
+            bd.setAlpha(90)
+            fg_col = QColor(Palette.TEXT_MUTED)
+
+        rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
+        painter.setPen(QPen(bd, 1.0))
+        painter.setBrush(bg)
+        painter.drawRoundedRect(rect, 8.5, 8.5)
+
+        # Draw icon + centered text
+        painter.setFont(self.font())
+        painter.setPen(fg_col)
+        fm = QFontMetricsF(self.font())
+        text = self.text()
+        text_w = fm.horizontalAdvance(text) if text else 0.0
+        has_icon = not self.icon().isNull()
+        icon_w = 15.0 if has_icon else 0.0
+        gap = 7.0 if (has_icon and text) else 0.0
+        total_w = icon_w + gap + text_w
+        start_x = (self.width() - total_w) / 2.0
+
+        if has_icon:
+            iy = round((self.height() - icon_w) / 2.0)
+            self.icon().paint(painter, int(round(start_x)), int(iy), int(icon_w), int(icon_w))
+            start_x += icon_w + gap
+
+        if text:
+            painter.drawText(
+                QRectF(start_x, 0.0, text_w + 4.0, float(self.height())),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                text,
+            )
+        painter.end()
+
+
+def QFontWeightMedium():
+    from PySide6.QtGui import QFont
+
+    return QFont.Weight.Medium
+
+
+def QFontWeightSemiBold():
+    from PySide6.QtGui import QFont
+
+    return QFont.Weight.DemiBold
+
+
+class ShortcutKeycapButton(QWidget):
+    """Interactive tactile keycap strip showing the global shortcut and live capture state."""
+
+    clicked = Signal()
+
+    def __init__(self, tokens: list[str] | None = None, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._tokens: list[str] = sort_hotkey_tokens(tokens or ["alt", "shift"])
+        self._capturing = False
+        self._hover = 0.0
+        self._pulse = 0.0
+
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(44)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+
+        self._hover_anim = QPropertyAnimation(self, b"hoverLevel", self)
+        self._hover_anim.setDuration(150)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self._pulse_anim = QVariantAnimation(self)
+        self._pulse_anim.setDuration(1100)
+        self._pulse_anim.setStartValue(0.0)
+        self._pulse_anim.setEndValue(1.0)
+        self._pulse_anim.setLoopCount(-1)
+        self._pulse_anim.valueChanged.connect(self._on_pulse)
+
+    def _on_pulse(self, val) -> None:
+        self._pulse = 0.5 - 0.5 * math.cos(float(val) * 2.0 * math.pi)
+        self.update()
+
+    @Property(float)
+    def hoverLevel(self) -> float:
+        return self._hover
+
+    @hoverLevel.setter
+    def hoverLevel(self, val: float) -> None:
+        self._hover = float(val)
+        self.update()
+
+    def set_hotkey(self, tokens: list[str] | set[str]) -> None:
+        self._tokens = sort_hotkey_tokens(list(tokens))
+        self.updateGeometry()
+        self.update()
+
+    def set_capturing(self, capturing: bool) -> None:
+        self._capturing = bool(capturing)
+        if capturing:
+            self._pulse_anim.start()
+        else:
+            self._pulse_anim.stop()
+            self._pulse = 0.0
+        self.updateGeometry()
+        self.update()
+
+    def sizeHint(self) -> QSize:
+        font = ui_font(9.5, QFontWeightSemiBold())
+        fm = QFontMetricsF(font)
+        if self._capturing:
+            w = fm.horizontalAdvance("Press keys together · Esc cancels") + 44.0
+            return QSize(max(220, int(w)), 44)
+        labels = [nice_key(t) for t in self._tokens] or ["Set Shortcut"]
+        caps_w = sum(max(36.0, fm.horizontalAdvance(lbl) + 22.0) for lbl in labels)
+        plus_w = max(0, len(labels) - 1) * 20.0
+        return QSize(max(168, int(caps_w + plus_w + 36.0)), 44)
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover)
+        self._hover_anim.setEndValue(1.0)
+        self._hover_anim.start()
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover)
+        self._hover_anim.setEndValue(0.0)
+        self._hover_anim.start()
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton and not self._capturing:
+            self.clicked.emit()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
+        if self._capturing:
+            bg = _mix_color(QColor("#171B2C"), QColor("#202442"), self._pulse)
+            bd = _mix_color(QColor(Palette.ACCENT_PRIMARY), QColor(Palette.ACCENT_LAVENDER), self._pulse)
+        else:
+            bg = _mix_color(QColor("#151A27"), QColor("#1C2233"), self._hover)
+            bd = _mix_color(QColor("#262E45"), QColor(Palette.ACCENT_PRIMARY), self._hover * 0.85)
+
+        painter.setPen(QPen(bd, 1.15))
+        painter.setBrush(bg)
+        painter.drawRoundedRect(rect, 11.0, 11.0)
+
+        font = ui_font(9.5, QFontWeightSemiBold())
+        painter.setFont(font)
+        fm = QFontMetricsF(font)
+
+        if self._capturing:
+            painter.setPen(QColor(Palette.ACCENT_LAVENDER))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Press keys together · Esc cancels")
+            painter.end()
+            return
+
+        labels = [nice_key(t) for t in self._tokens] or ["Set Shortcut"]
+        cap_widths = [max(36.0, fm.horizontalAdvance(lbl) + 20.0) for lbl in labels]
+        plus_w = 18.0
+        total_w = sum(cap_widths) + max(0, len(labels) - 1) * plus_w
+        x = (self.width() - total_w) / 2.0
+        cy = self.height() / 2.0
+        cap_h = 26.0
+        cap_y = cy - cap_h / 2.0
+
+        for idx, (lbl, cw) in enumerate(zip(labels, cap_widths)):
+            cap_rect = QRectF(x, cap_y, cw, cap_h)
+            # Subtle bottom key bezel
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#0B0D14"))
+            painter.drawRoundedRect(cap_rect.adjusted(0, 1.8, 0, 1.8), 6.5, 6.5)
+
+            cap_bg = _mix_color(QColor("#20273B"), QColor("#27304A"), self._hover)
+            cap_bd = _mix_color(QColor("#323B58"), QColor("#4A5580"), self._hover)
+            painter.setPen(QPen(cap_bd, 1.0))
+            painter.setBrush(cap_bg)
+            painter.drawRoundedRect(cap_rect, 6.5, 6.5)
+
+            painter.setPen(QColor(Palette.TEXT_PRIMARY))
+            painter.drawText(cap_rect, Qt.AlignmentFlag.AlignCenter, lbl)
+            x += cw
+
+            if idx < len(labels) - 1:
+                painter.setPen(QColor(Palette.TEXT_MUTED))
+                painter.drawText(QRectF(x, 0.0, plus_w, float(self.height())), Qt.AlignmentFlag.AlignCenter, "+")
+                x += plus_w
+
+        painter.end()
+
+
+class SegmentedStyleSelector(QWidget):
+    """Animated segmented selector for the three visualizer styles."""
+
+    selection_changed = Signal(str)
+
+    def __init__(self, items: list[tuple[str, str]], selected_value: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._items = list(items)  # [(value, short_label), ...]
+        self._selected_index = 0
+        for idx, (val, _) in enumerate(self._items):
+            if val == selected_value:
+                self._selected_index = idx
+                break
+
+        self._pill_x = float(self._selected_index)
+        self._hover_idx = -1
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(36)
+        self.setMinimumWidth(300)
+
+        self._slide_anim = QPropertyAnimation(self, b"pillIndex", self)
+        self._slide_anim.setDuration(190)
+        self._slide_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.setMouseTracking(True)
+
+    @Property(float)
+    def pillIndex(self) -> float:
+        return self._pill_x
+
+    @pillIndex.setter
+    def pillIndex(self, val: float) -> None:
+        self._pill_x = float(val)
+        self.update()
+
+    def set_selected(self, value: str, emit: bool = False) -> None:
+        for idx, (val, _) in enumerate(self._items):
+            if val == value:
+                if idx != self._selected_index:
+                    self._selected_index = idx
+                    self._animate_to(idx)
+                    if emit:
+                        self.selection_changed.emit(val)
+                return
+
+    def _animate_to(self, idx: int) -> None:
+        self._slide_anim.stop()
+        self._slide_anim.setStartValue(self._pill_x)
+        self._slide_anim.setEndValue(float(idx))
+        self._slide_anim.start()
+
+    def _index_at_x(self, x: float) -> int:
+        count = max(1, len(self._items))
+        seg_w = max(1.0, (self.width() - 6.0) / count)
+        idx = int((x - 3.0) // seg_w)
+        return max(0, min(count - 1, idx))
+
+    def mouseMoveEvent(self, event) -> None:
+        idx = self._index_at_x(event.position().x())
+        if idx != self._hover_idx:
+            self._hover_idx = idx
+            self.update()
+
+    def leaveEvent(self, event) -> None:
+        self._hover_idx = -1
+        self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            idx = self._index_at_x(event.position().x())
+            if idx != self._selected_index:
+                self._selected_index = idx
+                self._animate_to(idx)
+                self.selection_changed.emit(self._items[idx][0])
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        outer = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
+        painter.setPen(QPen(QColor("#232A3E"), 1.0))
+        painter.setBrush(QColor("#141824"))
+        painter.drawRoundedRect(outer, 9.5, 9.5)
+
+        count = max(1, len(self._items))
+        pad = 3.0
+        seg_w = (self.width() - 2.0 * pad) / count
+        seg_h = self.height() - 2.0 * pad
+
+        # Hover highlight
+        if 0 <= self._hover_idx < count and self._hover_idx != self._selected_index:
+            hx = pad + self._hover_idx * seg_w
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(255, 255, 255, 10))
+            painter.drawRoundedRect(QRectF(hx + 1.0, pad, seg_w - 2.0, seg_h), 7.0, 7.0)
+
+        # Animated active pill
+        px = pad + self._pill_x * seg_w
+        pill_rect = QRectF(px, pad, seg_w, seg_h)
+        painter.setPen(QPen(QColor("#4F4796"), 1.0))
+        painter.setBrush(QColor("#232347"))
+        painter.drawRoundedRect(pill_rect, 7.0, 7.0)
+
+        font = ui_font(9.2, QFontWeightMedium())
+        painter.setFont(font)
+        for idx, (_, label) in enumerate(self._items):
+            sx = pad + idx * seg_w
+            srect = QRectF(sx, pad, seg_w, seg_h)
+            is_sel = idx == self._selected_index
+            painter.setPen(QColor(Palette.TEXT_PRIMARY if is_sel else Palette.TEXT_SECONDARY))
+            painter.drawText(srect, Qt.AlignmentFlag.AlignCenter, label)
+
+        painter.end()
+
+
+class StatusDot(QWidget):
+    """Subtle animated status indicator dot."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._color = QColor(Palette.STATE_LOADING)
+        self._pulse_active = True
+        self._phase = 0.0
+        self.setFixedSize(14, 14)
+
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(1400)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.setLoopCount(-1)
+        self._anim.valueChanged.connect(self._on_tick)
+        self._anim.start()
+
+    def _on_tick(self, val) -> None:
+        self._phase = 0.5 - 0.5 * math.cos(float(val) * 2.0 * math.pi)
+        self.update()
+
+    def set_state_color(self, hex_color: str, pulse: bool = False) -> None:
+        self._color = QColor(hex_color)
+        self._pulse_active = pulse
+        if pulse and self.isVisible():
+            if self._anim.state() != QVariantAnimation.State.Running:
+                self._anim.start()
+        else:
+            self._anim.stop()
+            self._phase = 0.0
+        self.update()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._pulse_active and self._anim.state() != QVariantAnimation.State.Running:
+            self._anim.start()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self._anim.stop()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+
+        if self._pulse_active:
+            halo = QColor(self._color)
+            halo.setAlpha(int(30 + 65 * self._phase))
+            r = 4.2 + 2.5 * self._phase
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(halo)
+            painter.drawEllipse(QPointF(cx, cy), r, r)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._color)
+        painter.drawEllipse(QPointF(cx, cy), 3.6, 3.6)
+        painter.end()
+
+
+class UpdateBanner(QFrame):
+    """Animated non-intrusive top update notification bar with progress and action controls."""
+
+    action_triggered = Signal()
+    dismissed = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("UpdateBanner")
+        self._target_height = 0
+        self.setMaximumHeight(0)
+        self.setVisible(False)
+
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(14, 10, 14, 10)
+        root_layout.setSpacing(7)
+
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
+
+        self._icon_label = QLabel()
+        self._icon_label.setPixmap(
+            svg_icon("download", Palette.ACCENT_LAVENDER, 16).pixmap(16, 16)
+        )
+        top_row.addWidget(self._icon_label)
+
+        text_col = QVBoxLayout()
+        text_col.setSpacing(1)
+        self._title_label = QLabel("")
+        self._title_label.setFont(ui_font(9.8, QFontWeightSemiBold()))
+        self._subtitle_label = QLabel("")
+        self._subtitle_label.setObjectName("MutedText")
+        self._subtitle_label.setWordWrap(True)
+        text_col.addWidget(self._title_label)
+        text_col.addWidget(self._subtitle_label)
+        top_row.addLayout(text_col, 1)
+
+        self._action_btn = AnimatedButton("Update Now", variant="primary")
+        self._action_btn.setFixedHeight(29)
+        self._action_btn.clicked.connect(self.action_triggered.emit)
+        top_row.addWidget(self._action_btn)
+
+        self._dismiss_btn = AnimatedButton("Later", variant="ghost")
+        self._dismiss_btn.setFixedHeight(29)
+        self._dismiss_btn.clicked.connect(self.hide_banner)
+        self._dismiss_btn.clicked.connect(self.dismissed.emit)
+        top_row.addWidget(self._dismiss_btn)
+
+        root_layout.addLayout(top_row)
+
+        self._progress = QProgressBar()
+        self._progress.setRange(0, 100)
+        self._progress.setVisible(False)
+        root_layout.addWidget(self._progress)
+
+        self._height_anim = QPropertyAnimation(self, b"maximumHeight", self)
+        self._height_anim.setDuration(210)
+        self._height_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._height_anim.finished.connect(self._on_anim_done)
+
+    def show_banner(
+        self,
+        title: str,
+        subtitle: str = "",
+        action_text: str | None = "Update Now",
+        show_progress: bool = False,
+        progress_pct: int = 0,
+        allow_dismiss: bool = True,
+        action_enabled: bool = True,
+    ) -> None:
+        self._title_label.setText(title)
+        self._subtitle_label.setText(subtitle)
+        self._subtitle_label.setVisible(bool(subtitle))
+
+        if action_text:
+            self._action_btn.setText(action_text)
+            self._action_btn.setVisible(True)
+            self._action_btn.setEnabled(action_enabled)
+        else:
+            self._action_btn.setVisible(False)
+
+        self._dismiss_btn.setVisible(allow_dismiss)
+        self._progress.setVisible(show_progress)
+        if show_progress:
+            if progress_pct < 0:
+                self._progress.setRange(0, 0)
+            else:
+                self._progress.setRange(0, 100)
+                self._progress.setValue(progress_pct)
+
+        self.setVisible(True)
+        self.layout().activate()
+        needed = max(56, self.sizeHint().height() + 4)
+        self._target_height = needed
+        if self.maximumHeight() != needed:
+            self._height_anim.stop()
+            self._height_anim.setStartValue(self.maximumHeight())
+            self._height_anim.setEndValue(needed)
+            self._height_anim.start()
+
+    def hide_banner(self) -> None:
+        self._target_height = 0
+        self._height_anim.stop()
+        self._height_anim.setStartValue(self.maximumHeight())
+        self._height_anim.setEndValue(0)
+        self._height_anim.start()
+
+    def _on_anim_done(self) -> None:
+        if self._target_height == 0 and self.maximumHeight() <= 1:
+            self.setVisible(False)
+
+
+class StyledComboBox(QComboBox):
+    """QComboBox with a crisp vector chevron-down indicator matching the theme."""
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        chevron = svg_pixmap("chevron_down", color=Palette.TEXT_SECONDARY, size=14, dpr=2.0)
+        x = self.width() - 22
+        y = (self.height() - 14) // 2
+        painter.drawPixmap(x, y, chevron)
+        painter.end()
+
+
+class ConfirmDialog(QDialog):
+    """Smoothly animated dark modal dialog for confirmations and alerts."""
+
+    def __init__(
+        self,
+        title: str,
+        message: str,
+        confirm_text: str = "Confirm",
+        cancel_text: str = "Cancel",
+        danger: bool = False,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setWindowFlags(
+            Qt.WindowType.Dialog
+            | Qt.WindowType.FramelessWindowHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setMinimumWidth(380)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 10, 10, 10)
+
+        card = QFrame()
+        card.setStyleSheet(
+            "QFrame { background-color: #131722; border: 1px solid #2A334D; border-radius: 14px; }"
+        )
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(20, 18, 20, 16)
+        card_layout.setSpacing(10)
+
+        title_lbl = QLabel(title)
+        title_lbl.setFont(ui_font(12, QFontWeightSemiBold()))
+        card_layout.addWidget(title_lbl)
+
+        msg_lbl = QLabel(message)
+        msg_lbl.setWordWrap(True)
+        msg_lbl.setStyleSheet("color: #9AA2B8; font-size: 12.5px; border: none;")
+        card_layout.addWidget(msg_lbl)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        if cancel_text:
+            cancel_btn = AnimatedButton(cancel_text, variant="secondary")
+            cancel_btn.clicked.connect(self.reject)
+            btn_row.addWidget(cancel_btn)
+
+        confirm_btn = AnimatedButton(confirm_text, variant="danger" if danger else "primary")
+        confirm_btn.clicked.connect(self.accept)
+        btn_row.addWidget(confirm_btn)
+
+        card_layout.addSpacing(4)
+        card_layout.addLayout(btn_row)
+        outer.addWidget(card)
+
+        self.setWindowOpacity(0.0)
+        self._fade = QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade.setDuration(150)
+        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._fade.start()

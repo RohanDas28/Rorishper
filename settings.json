@@ -9,5 +9,6 @@
   "show_overlay": true,
   "animation_style": "Fluid Ribbon (Neon Wave)",
   "auto_update": true,
-  "language": "auto"
+  "language": "auto",
+  "config_version": 2
 }

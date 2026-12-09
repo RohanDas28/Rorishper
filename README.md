@@ -5,28 +5,26 @@
 # Rorishper
 
 > Fast, private, local push-to-talk voice typing for Windows powered by NVIDIA GPU-accelerated [Faster-Whisper](https://github.com/SYSTRAN/faster-whisper).
-> 
+>
 > Created by [Rohan Das](https://rohandas.is-a.dev/)
 
 ---
 
 ## Features
 
-- **Push-to-Talk Voice Typing**: Hold your shortcut (Alt + Shift by default), speak naturally, and release. The transcribed text automatically pastes into your active application.
-- **Midnight Black Design System**: Built with deep navy panels, electric purple glows, neon blue highlights, and cool white typography.
-- **Customizable Animation Styles**: Choose your preferred visualizer directly in Preferences:
-  - **Waveform (Audio-style)**: Multi-layered organic sine waves with dynamic microphone reactivity, soft lavender harmonic crests, and depth shading.
-  - **Glowing Bars (Capsule)**: 9 rounded equalizer capsule bars with a smooth gradient from Neon Blue to Soft Lavender and audio bounce.
-  - **Fluid Ribbon (Neon Wave)**: A continuous illuminated neon ribbon undulating smoothly between oscillating boundaries.
-- **Background Auto-Update System**: Automatically checks GitHub for new commits/updates on startup. Installs updates in the background without disturbing your settings or downloaded models, and offers a 1-click "Restart Now" button. You can also manually check for updates in Preferences at any time.
-- **Floating Glass Indicator Pill**: A high-DPI, translucent indicator pill that floats at the bottom-center of your screen while speaking or transcribing. It features `WS_EX_NOACTIVATE` so it never steals focus from your active document or code editor.
-- **Instant "Preview Pill" Button**: Test and preview the floating indicator and your selected animation style anytime with a single click in Preferences.
-- **Scrollable Interface**: Smooth built-in vertical scrollbar ensures seamless access to all controls on screens and resolutions of any size.
-- **100% Hardware Hotkey Reliability**: Uses direct Windows `GetAsyncKeyState` polling that never gets unhooked by Windows power management, even after hours of background idle.
-- **Automatic GPU Memory Management**: Models run in high-speed `float16` on NVIDIA CUDA. After 5 minutes of inactivity, GPU memory is automatically freed to preserve VRAM for gaming or other workloads, waking up seamlessly when you next speak.
-- **Multilingual Transcription**: Automatic language detection supporting English, Hindi, and multilingual decoding.
-- **Custom Application Icon & Taskbar Identity**: Windows AppUserModelID registration and multi-resolution `.ico` integration replace default Python icons on launch, in the taskbar, and in Alt+Tab.
-- **System Tray Resident**: Minimizes cleanly to the system tray with live state icons (Ready, Listening, Transcribing, Waking, Sleeping).
+- **Push-to-Talk Voice Typing**: Hold your shortcut (`Alt + Shift` by default), speak naturally, and release. The transcribed text automatically pastes into your active application.
+- **Native PySide6 Desktop Interface**: Built on Qt 6 with sidebar navigation (**Home**, **History**, **Settings**, **About**), hardware-accelerated `QPainter` audio visualizers, smooth state transitions, and Windows 11 dark titlebar styling.
+- **Customizable Animation Styles**: Choose your preferred visualizer in **Settings -> Appearance**:
+  - **Waveform (Audio-style)**: Layered harmonic sine waves with microphone reactivity and gradient highlights.
+  - **Glowing Bars (Capsule)**: Rounded equalizer capsule bars reacting dynamically to input volume.
+  - **Fluid Ribbon (Neon Wave)**: Continuous undulating ribbon with gradient crest illumination.
+- **Floating Status Pill**: A frameless, translucent bottom-center indicator that floats over your active app using `WS_EX_NOACTIVATE` and `WS_EX_TRANSPARENT` so it never steals focus or blocks mouse clicks (with a rounded-mask fallback when compositor transparency is unavailable).
+- **Session History**: In-memory session feed with instant search filtering, detected language/device badges, and one-click copy.
+- **Staged Auto-Updater & Rollback**: Checks GitHub in the background on startup, validates downloaded packages before installation, backs up previous application files automatically, verifies launch health, and preserves `settings.json`, `.venv/`, and cached Whisper models across upgrades.
+- **Zero-Drop Hardware Hotkeys**: Uses direct Windows `GetAsyncKeyState` polling with hold delay and extra-key protection, immune to Windows idle hook timeouts.
+- **Automatic GPU Memory Management**: Models run in `float16` on NVIDIA CUDA with automatic CPU (`int8`) fallback. After 5 minutes of inactivity, GPU memory is freed automatically and reloaded seamlessly on your next shortcut hold.
+- **Multilingual Transcription**: Automatic English and Hindi language detection (`auto`), with optional manual English (`en`) or Hindi (`hi`) lock in Settings.
+- **System Tray Resident**: Minimizes cleanly to the Windows system tray via `QSystemTrayIcon` with live animated state badges.
 
 ---
 
@@ -36,54 +34,68 @@
 
 - **OS**: Windows 10 or Windows 11 (64-bit)
 - **Python**: Python 3.10 to 3.12 installed and added to `PATH`
-- **GPU**: NVIDIA GPU (RTX / GTX) with CUDA support for optimal performance
+- **GPU**: NVIDIA GPU (RTX / GTX) with CUDA support recommended (CPU fallback included)
 
-### Installation & Launch
+### Quick Launch
 
 1. Double-click **`run.bat`**:
-   - Automatically sets up a local Python virtual environment (`.venv`).
-   - Installs all dependencies from `requirements.txt` (including `faster-whisper`, `customtkinter`, `pillow`, `sounddevice`, `pynput`, etc.).
-   - Launches `app.py`.
-2. On first run, the selected Whisper model (`large-v3-turbo` by default) is downloaded automatically from Hugging Face and cached locally.
+   - Creates a local Python virtual environment (`.venv`).
+   - Installs dependencies from `requirements.txt` (`PySide6`, `faster-whisper`, CUDA 12 runtime libraries, `numpy`, `sounddevice`, `pyperclip`).
+   - Launches Rorishper silently via `launch.vbs`.
+2. On first run, the selected Whisper model (`large-v3-turbo` by default) is downloaded from Hugging Face and cached locally.
 
-Alternatively, run from a terminal:
+### Running from a Terminal
+
 ```pwsh
-# Activate virtual environment
+# Create and activate virtual environment (first time)
+py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 
 # Start Rorishper
 python app.py
 ```
+
+### Running Tests
+
+```pwsh
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+### Building a Windows Bundle (Optional)
+
+```pwsh
+.\.venv\Scripts\python.exe -m pip install pyinstaller
+.\packaging\build_windows.bat
+```
+
+Output is written to `dist\Rorishper\Rorishper.exe`.
 
 ---
 
 ## How to Use
 
 1. **Speak to Type**:
-   - Hold your hotkey (Alt + Shift by default).
-   - The floating indicator pill appears at the bottom of the screen with a live audio visualizer.
-   - Speak your sentence, then release the keys.
-   - The audio is transcribed locally on your NVIDIA GPU and pasted (`Ctrl+V`) into your active window.
-2. **Change Animation Style**:
-   - Open the main window and go to **PREFERENCES -> Animation Style**.
-   - Select between `Waveform (Audio-style)`, `Glowing Bars (Capsule)`, or `Fluid Ribbon (Neon Wave)`.
-   - Click **Preview Pill** to see the new animation in action.
-3. **Change Shortcut**:
-   - In the hero section of the main window, click **Change shortcut** (or click the shortcut pill).
-   - Press your desired combination of keys together (e.g. Ctrl + Shift, Alt + Space, or any F-key), then release.
-   - Press Esc to cancel.
-4. **Change Whisper Model**:
-   - In **PREFERENCES -> Model**, choose from `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, or `large-v3`.
-   - Click **Reload model** in the footer to initialize the new model.
+   - Hold your shortcut (`Alt + Shift` by default).
+   - The floating status pill appears at the bottom center of your screen with a live audio visualizer.
+   - Speak your phrase and release the keys; Rorishper transcribes locally and pastes (`Ctrl + V`) into your focused application.
+2. **Change Shortcut**:
+   - Click the shortcut keycaps on **Home** or in **Settings -> Recording**.
+   - Press your desired key combination together and release (`Esc` cancels).
+3. **Change Whisper Model & Language**:
+   - In **Settings -> Transcription**, select from `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, or `large-v3`, then click **Reload**.
+   - Choose `Auto · English + Hindi`, `English`, or `Hindi`.
+4. **Customize Visualizer & Preview Pill**:
+   - In **Settings -> Appearance**, switch between **Waveform**, **Glowing Bars**, and **Fluid Ribbon**, and click **Preview Pill** to test the floating overlay anytime.
 5. **System Tray**:
-   - Closing the window minimizes Rorishper to the Windows system tray.
-   - Double-click the tray icon to restore the main window, or right-click for options.
+   - Closing the main window minimizes Rorishper to the system tray.
+   - Click or double-click the tray icon to restore, or right-click for quick actions and **Quit Rorishper**.
 
 ---
 
-## Configuration (settings.json)
+## Configuration (`settings.json`)
 
-Settings are saved automatically to `settings.json` in the application directory:
+Preferences are persisted atomically to `settings.json` in the application directory. Existing v1.x configurations are backed up to `settings.v1.backup.json` and migrated automatically without losing user values.
 
 ```json
 {
@@ -92,33 +104,36 @@ Settings are saved automatically to `settings.json` in the application directory
     "shift"
   ],
   "model": "large-v3-turbo",
-  "animation_style": "Waveform (Audio-style)",
   "paste": true,
   "idle_unload": true,
   "show_overlay": true,
-  "language": "auto"
+  "animation_style": "Waveform (Audio-style)",
+  "auto_update": true,
+  "language": "auto",
+  "config_version": 2
 }
 ```
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `hotkey` | list | `["alt", "shift"]` | Physical keys held to activate voice capture |
-| `model` | string | `"large-v3-turbo"` | Whisper model name (`tiny`, `base`, `small`, `medium`, `large-v3-turbo`, `large-v3`) |
+| `model` | string | `"large-v3-turbo"` | Whisper model (`tiny`, `base`, `small`, `medium`, `large-v3-turbo`, `large-v3`) |
+| `language` | string | `"auto"` | Language mode (`"auto"` for English + Hindi, `"en"`, or `"hi"`) |
 | `animation_style` | string | `"Waveform (Audio-style)"` | Visualizer style (`Waveform (Audio-style)`, `Glowing Bars (Capsule)`, `Fluid Ribbon (Neon Wave)`) |
-| `paste` | boolean | `true` | Automatically paste text via `Ctrl+V` into active app upon release |
-| `idle_unload` | boolean | `true` | Release GPU VRAM after 5 minutes of idle inactivity |
-| `show_overlay` | boolean | `true` | Show the floating bottom glass indicator pill while speaking |
-| `auto_update` | boolean | `true` | Automatically check GitHub for updates on launch |
-| `language` | string | `"auto"` | Transcription language mode (`auto` detects English & Hindi) |
+| `paste` | boolean | `true` | Automatically paste transcript via `SendInput` `Ctrl+V` |
+| `idle_unload` | boolean | `true` | Release GPU VRAM after 5 minutes of inactivity |
+| `show_overlay` | boolean | `true` | Show the floating indicator pill while speaking or transcribing |
+| `auto_update` | boolean | `true` | Automatically check GitHub for updates on startup |
+| `config_version` | integer | `2` | Internal settings schema version |
 
 ---
 
 ## Privacy & Architecture
 
-- **100% Local**: Voice capture and transcription run entirely on your local machine using faster-whisper (CTranslate2). No audio, transcripts, or personal data are ever uploaded to any cloud server.
-- **Zero-Drop Hardware Hotkeys**: Uses Windows native `GetAsyncKeyState` hardware state polling in a dedicated background worker, immune to OS hook timeouts or background suppression.
-- **Focus Preservation**: The floating pill utilizes `WS_EX_NOACTIVATE` so typing focus in your target editor is never interrupted.
-- **Optimized Compute**: Leverages CUDA 12 runtime wheel libraries and cuBLAS warmup to ensure near-instant first-token response times.
+- **100% Local**: Audio capture and Faster-Whisper inference run entirely on your machine. No audio or transcripts leave your PC.
+- **Zero-Drop Hardware Hotkeys**: Polls `GetAsyncKeyState` in a dedicated background thread, immune to OS hook timeouts.
+- **Focus & Clipboard Safety**: `SendInput` paste checks UIPI elevation and restores previous clipboard text cleanly; the overlay uses `WS_EX_NOACTIVATE` so editor focus stays intact.
+- **Optimized Compute**: Bundles CUDA 12 wheel DLL paths and runs cuBLAS warmup for fast transcription response.
 
 ---
 

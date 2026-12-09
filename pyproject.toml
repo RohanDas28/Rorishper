@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rorishper"
+version = "2.0.0"
+description = "Fast, private, local GPU-accelerated push-to-talk voice typing for Windows"
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+authors = [{ name = "Rohan Das" }]
+dependencies = [
+    "PySide6>=6.7,<7",
+    "faster-whisper>=1.1,<2",
+    "nvidia-cublas-cu12>=12,<13",
+    "nvidia-cuda-runtime-cu12>=12,<13",
+    "nvidia-cudnn-cu12>=9,<10",
+    "numpy>=1.26",
+    "sounddevice>=0.5",
+    "pyperclip>=1.9",
+]
+
+[project.scripts]
+rorishper = "rorishper.main:main"
+
+[tool.setuptools.packages.find]
+include = ["rorishper*"]
