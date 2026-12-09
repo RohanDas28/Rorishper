@@ -750,6 +750,241 @@ class UpdateBanner(QFrame):
             self.setVisible(False)
 
 
+class _FloatingStyleCard(QWidget):
+    """Animated miniature preview card for selecting a floating overlay widget style."""
+
+    clicked = Signal(str)
+
+    def __init__(self, value: str, title: str, subtitle: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.value = value
+        self._title = title
+        self._subtitle = subtitle
+        self._selected = False
+        self._hover = 0.0
+        self._select_anim_val = 0.0
+
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(94)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        self._hover_anim = QPropertyAnimation(self, b"hoverLevel", self)
+        self._hover_anim.setDuration(140)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self._select_anim = QPropertyAnimation(self, b"selectLevel", self)
+        self._select_anim.setDuration(180)
+        self._select_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    @Property(float)
+    def hoverLevel(self) -> float:
+        return self._hover
+
+    @hoverLevel.setter
+    def hoverLevel(self, val: float) -> None:
+        self._hover = float(val)
+        self.update()
+
+    @Property(float)
+    def selectLevel(self) -> float:
+        return self._select_anim_val
+
+    @selectLevel.setter
+    def selectLevel(self, val: float) -> None:
+        self._select_anim_val = float(val)
+        self.update()
+
+    def set_selected(self, selected: bool, animate: bool = True) -> None:
+        if self._selected == selected:
+            return
+        self._selected = selected
+        target = 1.0 if selected else 0.0
+        self._select_anim.stop()
+        if not animate:
+            self._select_anim_val = target
+            self.update()
+            return
+        self._select_anim.setStartValue(self._select_anim_val)
+        self._select_anim.setEndValue(target)
+        self._select_anim.start()
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover)
+        self._hover_anim.setEndValue(1.0)
+        self._hover_anim.start()
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover)
+        self._hover_anim.setEndValue(0.0)
+        self._hover_anim.start()
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.value)
+
+    def _draw_mini_preview(self, painter: QPainter, box: QRectF) -> None:
+        painter.setPen(QPen(QColor("#1E2436"), 1.0))
+        painter.setBrush(QColor("#0B0E15"))
+        painter.drawRoundedRect(box, 7.0, 7.0)
+
+        cx = box.center().x()
+        cy = box.center().y()
+        accent = _mix_color(QColor("#6384F5"), QColor(Palette.ACCENT_LAVENDER), 0.35 + 0.4 * self._select_anim_val)
+
+        if self.value == "Compact Capsule":
+            pw, ph = 64.0, 18.0
+            pill = QRectF(cx - pw / 2.0, cy - ph / 2.0, pw, ph)
+            painter.setPen(QPen(accent, 1.0))
+            painter.setBrush(QColor("#171C2A"))
+            painter.drawRoundedRect(pill, ph / 2.0, ph / 2.0)
+            for idx, h in enumerate((4.0, 8.0, 6.0, 9.0, 5.0)):
+                bx = pill.left() + 8.0 + idx * 4.2
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(accent)
+                painter.drawRoundedRect(QRectF(bx, cy - h / 2.0, 2.2, h), 1.1, 1.1)
+            painter.setBrush(QColor("#9AA2B8"))
+            painter.drawRoundedRect(QRectF(pill.left() + 34.0, cy - 1.5, 20.0, 3.0), 1.5, 1.5)
+        elif self.value == "Spectrum Dock":
+            dw, dh = 86.0, 28.0
+            dock = QRectF(cx - dw / 2.0, cy - dh / 2.0, dw, dh)
+            painter.setPen(QPen(accent, 1.0))
+            painter.setBrush(QColor("#161B28"))
+            painter.drawRoundedRect(dock, 6.0, 6.0)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(accent)
+            painter.drawEllipse(QPointF(dock.left() + 8.0, dock.top() + 6.5), 2.0, 2.0)
+            painter.setBrush(QColor("#8E96AD"))
+            painter.drawRoundedRect(QRectF(dock.left() + 13.0, dock.top() + 5.2, 26.0, 2.4), 1.2, 1.2)
+            well = QRectF(dock.left() + 6.0, dock.top() + 12.0, dw - 12.0, 11.0)
+            painter.setBrush(QColor("#0C0F18"))
+            painter.drawRoundedRect(well, 3.5, 3.5)
+            for idx, h in enumerate((3.0, 6.0, 8.0, 5.0, 8.5, 6.0, 4.0, 7.0, 4.5, 3.0)):
+                bx = well.left() + 7.0 + idx * 6.2
+                painter.setBrush(accent)
+                painter.drawRoundedRect(QRectF(bx, well.center().y() - h / 2.0, 2.8, h), 1.4, 1.4)
+        elif self.value == "Halo Orb":
+            orb_r = 12.0
+            ocy = cy - 4.5
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            ring = QColor(accent)
+            ring.setAlpha(95)
+            painter.setPen(QPen(ring, 1.0))
+            painter.drawEllipse(QPointF(cx, ocy), orb_r + 4.0, orb_r + 4.0)
+            painter.setPen(QPen(accent, 1.1))
+            painter.setBrush(QColor("#171C2A"))
+            painter.drawEllipse(QPointF(cx, ocy), orb_r, orb_r)
+            for idx, h in enumerate((4.0, 9.0, 6.0, 8.0, 4.0)):
+                bx = cx - 8.5 + idx * 4.0
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(accent)
+                painter.drawRoundedRect(QRectF(bx, ocy - h / 2.0, 2.0, h), 1.0, 1.0)
+            tag = QRectF(cx - 22.0, ocy + orb_r + 3.0, 44.0, 7.0)
+            painter.setBrush(QColor("#1D2335"))
+            painter.drawRoundedRect(tag, 3.5, 3.5)
+        else:  # Aurora Pill
+            pw, ph = 92.0, 20.0
+            pill = QRectF(cx - pw / 2.0, cy - ph / 2.0, pw, ph)
+            painter.setPen(QPen(accent, 1.05))
+            painter.setBrush(QColor("#171C2A"))
+            painter.drawRoundedRect(pill, ph / 2.0, ph / 2.0)
+            for idx, h in enumerate((4.0, 8.5, 5.5, 9.5, 6.5, 4.0)):
+                bx = pill.left() + 9.0 + idx * 4.2
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(accent)
+                painter.drawRoundedRect(QRectF(bx, cy - h / 2.0, 2.2, h), 1.1, 1.1)
+            painter.setPen(QPen(QColor("#2D3550"), 1.0))
+            painter.drawLine(QPointF(pill.left() + 38.0, cy - 5.0), QPointF(pill.left() + 38.0, cy + 5.0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(accent)
+            painter.drawEllipse(QPointF(pill.left() + 45.0, cy), 2.0, 2.0)
+            painter.setBrush(QColor("#9AA2B8"))
+            painter.drawRoundedRect(QRectF(pill.left() + 51.0, cy - 1.5, 29.0, 3.0), 1.5, 1.5)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
+        bg = _mix_color(QColor("#141825"), QColor("#1A2031"), self._hover)
+        bg = _mix_color(bg, QColor("#191D34"), self._select_anim_val)
+        bd = _mix_color(QColor("#232A3E"), QColor("#394466"), self._hover)
+        bd = _mix_color(bd, QColor(Palette.ACCENT_PRIMARY), self._select_anim_val)
+
+        painter.setPen(QPen(bd, 1.15 if self._selected else 1.0))
+        painter.setBrush(bg)
+        painter.drawRoundedRect(rect, 11.0, 11.0)
+
+        # Mini preview well
+        preview_box = QRectF(9.0, 9.0, self.width() - 18.0, 44.0)
+        self._draw_mini_preview(painter, preview_box)
+
+        # Selection indicator dot
+        if self._select_anim_val > 0.05:
+            dot = QColor(Palette.ACCENT_PRIMARY)
+            dot.setAlpha(int(255 * self._select_anim_val))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(dot)
+            painter.drawEllipse(QPointF(self.width() - 15.0, 16.0), 3.2, 3.2)
+
+        painter.setFont(ui_font(9.2, QFontWeightSemiBold()))
+        painter.setPen(QColor(Palette.TEXT_PRIMARY if self._selected else Palette.TEXT_SECONDARY))
+        painter.drawText(
+            QRectF(10.0, 56.0, self.width() - 20.0, 17.0),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            self._title,
+        )
+
+        painter.setFont(ui_font(8.2))
+        painter.setPen(QColor(Palette.TEXT_MUTED))
+        painter.drawText(
+            QRectF(10.0, 72.0, self.width() - 20.0, 15.0),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            self._subtitle,
+        )
+        painter.end()
+
+
+class FloatingWidgetStyleSelector(QWidget):
+    """Row of interactive miniature preview cards for choosing the floating widget style."""
+
+    selection_changed = Signal(str)
+
+    def __init__(self, selected_value: str = "Aurora Pill", parent: QWidget | None = None):
+        super().__init__(parent)
+        self._cards: dict[str, _FloatingStyleCard] = {}
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 4, 0, 2)
+        layout.setSpacing(10)
+
+        specs = (
+            ("Aurora Pill", "Aurora Pill", "Signature glass bar"),
+            ("Compact Capsule", "Compact", "Minimal micro-pill"),
+            ("Spectrum Dock", "Spectrum Dock", "Studio wave & timer"),
+            ("Halo Orb", "Halo Orb", "Radial voice orb"),
+        )
+        for val, title, sub in specs:
+            card = _FloatingStyleCard(val, title, sub, self)
+            card.clicked.connect(self._on_card_clicked)
+            layout.addWidget(card, 1)
+            self._cards[val] = card
+
+        self.set_selected(selected_value, animate=False)
+
+    def _on_card_clicked(self, value: str) -> None:
+        self.set_selected(value, animate=True)
+        self.selection_changed.emit(value)
+
+    def set_selected(self, value: str, animate: bool = True) -> None:
+        target = value if value in self._cards else "Aurora Pill"
+        for val, card in self._cards.items():
+            card.set_selected(val == target, animate=animate)
+
+
 class StyledComboBox(QComboBox):
     """QComboBox with a crisp vector chevron-down indicator matching the theme."""
 

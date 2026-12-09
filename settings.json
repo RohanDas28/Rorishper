@@ -8,6 +8,8 @@
   "idle_unload": true,
   "show_overlay": true,
   "animation_style": "Fluid Ribbon (Neon Wave)",
+  "overlay_style": "Halo Orb",
+  "overlay_position": "bottom_center",
   "auto_update": true,
   "language": "auto",
   "config_version": 2

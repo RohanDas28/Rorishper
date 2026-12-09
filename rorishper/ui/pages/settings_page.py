@@ -13,11 +13,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from rorishper.constants import ANIMATION_STYLES, LANGUAGE_OPTIONS
+from rorishper.constants import ANIMATION_STYLES, LANGUAGE_OPTIONS, OVERLAY_POSITIONS, OVERLAY_STYLES
 from rorishper.ui.styles.theme import Palette, ui_font
 from rorishper.ui.widgets.animated_controls import (
     AnimatedButton,
     AnimatedToggleSwitch,
+    FloatingWidgetStyleSelector,
     SegmentedStyleSelector,
     ShortcutKeycapButton,
     StyledComboBox,
@@ -95,6 +96,8 @@ class SettingsPage(QWidget):
     shortcut_reset_requested = Signal()
     paste_toggled = Signal(bool)
     animation_style_changed = Signal(str)
+    overlay_style_changed = Signal(str)
+    overlay_position_changed = Signal(str)
     overlay_toggled = Signal(bool)
     preview_pill_requested = Signal()
     idle_unload_toggled = Signal(bool)
@@ -259,7 +262,7 @@ class SettingsPage(QWidget):
         ov_layout = QHBoxLayout(overlay_ctrl)
         ov_layout.setContentsMargins(0, 0, 0, 0)
         ov_layout.setSpacing(10)
-        self.preview_btn = AnimatedButton("Preview Pill", variant="secondary", icon_name="eye")
+        self.preview_btn = AnimatedButton("Preview Widget", variant="secondary", icon_name="eye")
         self.preview_btn.clicked.connect(self.preview_pill_requested.emit)
         self.overlay_switch = AnimatedToggleSwitch(checked=bool(settings_dict.get("show_overlay", True)))
         self.overlay_switch.toggled.connect(self.overlay_toggled.emit)
@@ -267,9 +270,39 @@ class SettingsPage(QWidget):
         ov_layout.addWidget(self.overlay_switch)
 
         sec_app.add_row(
-            "Floating Recording Indicator",
-            "Non-focus-stealing bottom-center pill shown while speaking or transcribing.",
+            "Floating Recording Widget",
+            "Non-focus-stealing desktop indicator shown while speaking or transcribing.",
             overlay_ctrl,
+            add_divider=True,
+        )
+
+        ov_style_line = QFrame()
+        ov_style_line.setObjectName("Hairline")
+        sec_app.add_widget(ov_style_line)
+
+        ov_style_lbl = QLabel("Floating Widget Style")
+        ov_style_lbl.setFont(ui_font(9.8, ov_style_lbl.font().Weight.Medium))
+        sec_app.add_widget(ov_style_lbl)
+
+        ov_style_sub = QLabel("Choose the floating widget layout and motion profile shown during voice input.")
+        ov_style_sub.setStyleSheet("color: #7D859C; font-size: 11.5px;")
+        sec_app.add_widget(ov_style_sub)
+
+        self.overlay_style_selector = FloatingWidgetStyleSelector(
+            selected_value=settings_dict.get("overlay_style", OVERLAY_STYLES[0]),
+        )
+        self.overlay_style_selector.selection_changed.connect(self.overlay_style_changed.emit)
+        sec_app.add_widget(self.overlay_style_selector)
+
+        self.overlay_position_selector = SegmentedStyleSelector(
+            list(OVERLAY_POSITIONS),
+            selected_value=settings_dict.get("overlay_position", "bottom_center"),
+        )
+        self.overlay_position_selector.selection_changed.connect(self.overlay_position_changed.emit)
+        sec_app.add_row(
+            "Floating Widget Position",
+            "Screen anchor used when displaying the active floating widget.",
+            self.overlay_position_selector,
             add_divider=True,
         )
         body_layout.addWidget(sec_app)
@@ -329,7 +362,7 @@ class SettingsPage(QWidget):
         self.update_action_btn.clicked.connect(self._on_update_action_clicked)
         uc_layout.addWidget(self.update_action_btn)
 
-        ver_str = version_info.get("version", "2.0.0")
+        ver_str = version_info.get("version", "2.1.0")
         commit_str = str(version_info.get("commit", ""))[:7]
         ver_label = f"Installed: v{ver_str} ({commit_str})" if commit_str else f"Installed: v{ver_str}"
         self._update_row_desc = QLabel(ver_label)

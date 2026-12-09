@@ -70,6 +70,9 @@ class AppController(QObject):
         self.update_service = UpdateService(self)
         self.tray = TrayService(self)
         self.overlay = FloatingOverlay()
+        self.overlay.set_overlay_style(self.settings.get_overlay_style_key())
+        self.overlay.set_overlay_position(self.settings.overlay_position)
+        self._preview_timers: list[QTimer] = []
 
         self._version_info = self.update_service.get_local_version_info()
         self._cuda_available = self.transcription.is_cuda_available()
@@ -189,6 +192,8 @@ class AppController(QObject):
         sp.shortcut_reset_requested.connect(self._reset_shortcut_default)
         sp.paste_toggled.connect(self._on_paste_toggled)
         sp.animation_style_changed.connect(self._on_animation_style_changed)
+        sp.overlay_style_changed.connect(self._on_overlay_style_changed)
+        sp.overlay_position_changed.connect(self._on_overlay_position_changed)
         sp.overlay_toggled.connect(self._on_overlay_toggled)
         sp.preview_pill_requested.connect(self.preview_indicator_pill)
         sp.idle_unload_toggled.connect(self._on_idle_unload_toggled)
@@ -218,7 +223,7 @@ class AppController(QObject):
         self.window.home_page.set_status_message(self.state_mgr.status_text, self.state_mgr.status_tone)
         self._refresh_telemetry()
 
-        ver = self._version_info.get("version", "2.0.0")
+        ver = self._version_info.get("version", "2.1.0")
         commit = str(self._version_info.get("commit", ""))[:7]
         ver_text = f"Installed: v{ver} ({commit})" if commit else f"Installed: v{ver}"
         self.window.settings_page.set_update_state(
@@ -313,6 +318,7 @@ class AppController(QObject):
             self._sig_recording_stopped.emit(len(audio), queued_ahead)
 
     def _handle_recording_started(self, is_waking: bool) -> None:
+        self._cancel_preview_sequence()
         if not self._rms_timer.isActive():
             self._rms_timer.start()
         if is_waking:
@@ -367,15 +373,62 @@ class AppController(QObject):
             mode=mode,
             style_key=self.settings.get_animation_style_key(),
             auto_hide_ms=auto_hide_ms,
+            overlay_style_key=self.settings.get_overlay_style_key(),
+            overlay_position=self.settings.overlay_position,
+            preview=False,
         )
 
+    def _cancel_preview_sequence(self) -> None:
+        for t in self._preview_timers:
+            t.stop()
+            t.deleteLater()
+        self._preview_timers.clear()
+
     def preview_indicator_pill(self) -> None:
+        self._cancel_preview_sequence()
         self.overlay.show_status(
             text="Listening — release to finish",
             mode="listening",
             style_key=self.settings.get_animation_style_key(),
-            auto_hide_ms=3500,
+            auto_hide_ms=3800,
+            overlay_style_key=self.settings.get_overlay_style_key(),
+            overlay_position=self.settings.overlay_position,
+            preview=True,
         )
+        t_trans = QTimer(self)
+        t_trans.setSingleShot(True)
+        t_trans.timeout.connect(
+            lambda: self.overlay.show_status(
+                text="Transcribing…",
+                mode="transcribing",
+                style_key=self.settings.get_animation_style_key(),
+                auto_hide_ms=1600,
+                overlay_style_key=self.settings.get_overlay_style_key(),
+                overlay_position=self.settings.overlay_position,
+                preview=True,
+            )
+            if not self.audio.is_recording
+            else None
+        )
+        t_trans.start(2100)
+
+        t_done = QTimer(self)
+        t_done.setSingleShot(True)
+        t_done.timeout.connect(
+            lambda: self.overlay.show_status(
+                text="Done",
+                mode="done",
+                style_key=self.settings.get_animation_style_key(),
+                auto_hide_ms=700,
+                overlay_style_key=self.settings.get_overlay_style_key(),
+                overlay_position=self.settings.overlay_position,
+                preview=True,
+            )
+            if not self.audio.is_recording
+            else None
+        )
+        t_done.start(3050)
+        self._preview_timers.extend([t_trans, t_done])
 
     # ------------------------------------------------------------------
     # Transcription & Model Events
@@ -538,9 +591,18 @@ class AppController(QObject):
         self.window.home_page.visualizer.set_style_key(style_key)
         self.overlay.set_style_key(style_key)
 
+    def _on_overlay_style_changed(self, overlay_style_name: str) -> None:
+        self.settings.update(overlay_style=overlay_style_name)
+        self.overlay.set_overlay_style(self.settings.get_overlay_style_key())
+
+    def _on_overlay_position_changed(self, position_code: str) -> None:
+        self.settings.update(overlay_position=position_code)
+        self.overlay.set_overlay_position(self.settings.overlay_position)
+
     def _on_overlay_toggled(self, checked: bool) -> None:
         self.settings.update(show_overlay=checked)
         if not checked:
+            self._cancel_preview_sequence()
             self.overlay.hide_animated()
 
     def _on_idle_unload_toggled(self, checked: bool) -> None:
@@ -580,7 +642,7 @@ class AppController(QObject):
                 allow_dismiss=True,
             )
         else:
-            ver = self._version_info.get("version", "2.0.0")
+            ver = self._version_info.get("version", "2.1.0")
             commit = str(self._version_info.get("commit", ""))[:7]
             if is_manual:
                 self.window.settings_page.set_update_state(
@@ -753,6 +815,7 @@ class AppController(QObject):
         if self._shutting_down:
             return
         self._shutting_down = True
+        self._cancel_preview_sequence()
         self._rms_timer.stop()
         self._idle_timer.stop()
         self._wake_timer.stop()

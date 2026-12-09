@@ -156,7 +156,7 @@ class SidebarNav(QFrame):
 
     page_selected = Signal(str)
 
-    def __init__(self, version: str = "2.0.0", parent: QWidget | None = None):
+    def __init__(self, version: str = "2.1.0", parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("SidebarRail")
         self.setFixedWidth(214)

@@ -152,8 +152,8 @@ class HomePage(QWidget):
         title_col.addLayout(status_line)
         hdr_row.addLayout(title_col, 1)
 
-        self._preview_btn = AnimatedButton("Preview Pill", variant="secondary", icon_name="eye")
-        self._preview_btn.setToolTip("Preview floating recording indicator")
+        self._preview_btn = AnimatedButton("Preview Widget", variant="secondary", icon_name="eye")
+        self._preview_btn.setToolTip("Preview floating recording widget")
         self._preview_btn.clicked.connect(self.preview_pill_requested.emit)
         hdr_row.addWidget(self._preview_btn)
 

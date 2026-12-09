@@ -51,7 +51,7 @@ class MainWindow(QMainWindow):
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.setSpacing(0)
 
-        self.sidebar = SidebarNav(version=version_info.get("version", "2.0.0"))
+        self.sidebar = SidebarNav(version=version_info.get("version", "2.1.0"))
         shell_layout.addWidget(self.sidebar)
 
         workspace = QFrame()

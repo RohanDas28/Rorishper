@@ -47,6 +47,19 @@ ANIMATION_STYLES: tuple[str, ...] = (
     "Fluid Ribbon (Neon Wave)",
 )
 
+OVERLAY_STYLES: tuple[str, ...] = (
+    "Aurora Pill",
+    "Compact Capsule",
+    "Spectrum Dock",
+    "Halo Orb",
+)
+
+OVERLAY_POSITIONS: tuple[tuple[str, str], ...] = (
+    ("bottom_center", "Bottom Center"),
+    ("top_center", "Top Center"),
+    ("bottom_right", "Bottom Right"),
+)
+
 LANGUAGE_OPTIONS: tuple[tuple[str, str], ...] = (
     ("auto", "Auto · English + Hindi"),
     ("en", "English"),
@@ -62,6 +75,8 @@ DEFAULTS: dict = {
     "idle_unload": True,
     "show_overlay": True,
     "animation_style": "Waveform (Audio-style)",
+    "overlay_style": "Aurora Pill",
+    "overlay_position": "bottom_center",
     "auto_update": True,
     "language": "auto",
 }

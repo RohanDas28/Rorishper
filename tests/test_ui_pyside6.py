@@ -128,18 +128,34 @@ class PySide6UITests(unittest.TestCase):
         self.assertFalse(viz._timer.isActive())
         viz.close()
 
-    def test_floating_overlay_show_interrupt_and_opaque_fallback(self) -> None:
+    def test_floating_overlay_styles_positions_interrupt_and_opaque_fallback(self) -> None:
         for fallback in (False, True):
             overlay = FloatingOverlay(force_opaque_fallback=fallback)
-            overlay.show_status("Listening — release to finish", mode="listening", style_key="ribbon")
-            self._app.processEvents()
-            self.assertTrue(overlay.isVisible())
-            self.assertEqual(overlay.is_translucent, not fallback)
+            for ov_style in ("aurora_pill", "compact_capsule", "spectrum_dock", "halo_orb"):
+                for pos in ("bottom_center", "top_center", "bottom_right"):
+                    overlay.show_status(
+                        "Listening — release to finish",
+                        mode="listening",
+                        style_key="ribbon",
+                        overlay_style_key=ov_style,
+                        overlay_position=pos,
+                        preview=True,
+                    )
+                    self._app.processEvents()
+                    self.assertTrue(overlay.isVisible())
+                    self.assertEqual(overlay.overlay_style, ov_style)
+                    self.assertEqual(overlay.overlay_position, pos)
+                    self.assertEqual(overlay.is_translucent, not fallback)
+
+                    img = QImage(overlay.width(), overlay.height(), QImage.Format.Format_ARGB32_Premultiplied)
+                    img.fill(Qt.GlobalColor.transparent)
+                    overlay.render(img)
+                    self.assertFalse(img.isNull())
 
             # Rapid interruption: start fade out then immediately re-show
             overlay.hide_animated()
             self._app.processEvents()
-            overlay.show_status("Transcribing…", mode="transcribing", style_key="bars")
+            overlay.show_status("Transcribing…", mode="transcribing", style_key="bars", overlay_style_key="halo_orb")
             self._app.processEvents()
             self.assertTrue(overlay.isVisible())
             self.assertFalse(overlay._fading_out)
@@ -188,12 +204,16 @@ class PySide6UITests(unittest.TestCase):
                 # Change settings via SettingsPage controls and confirm persistence
                 win.navigate_to("settings", animate=False)
                 win.settings_page.style_selector.set_selected(ANIMATION_STYLES[2], emit=True)
+                win.settings_page.overlay_style_selector._on_card_clicked("Spectrum Dock")
+                win.settings_page.overlay_position_selector.set_selected("top_center", emit=True)
                 win.settings_page.model_combo.setCurrentText("small")
                 win.settings_page.idle_switch.setChecked(False)
                 self._app.processEvents()
 
                 reloaded = SettingsManager(config_path=cfg_path, backup_path=bak_path)
                 self.assertEqual(reloaded.animation_style, ANIMATION_STYLES[2])
+                self.assertEqual(reloaded.overlay_style, "Spectrum Dock")
+                self.assertEqual(reloaded.overlay_position, "top_center")
                 self.assertEqual(reloaded.model, "small")
                 self.assertFalse(reloaded.idle_unload)
 

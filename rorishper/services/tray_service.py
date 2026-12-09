@@ -59,7 +59,7 @@ class TrayService(QObject):
 
         self._menu.addSeparator()
 
-        preview_action = QAction("Preview Floating Pill", self._menu)
+        preview_action = QAction("Preview Floating Widget", self._menu)
         preview_action.triggered.connect(self.preview_overlay_requested.emit)
         self._menu.addAction(preview_action)
 

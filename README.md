@@ -18,7 +18,7 @@
   - **Waveform (Audio-style)**: Layered harmonic sine waves with microphone reactivity and gradient highlights.
   - **Glowing Bars (Capsule)**: Rounded equalizer capsule bars reacting dynamically to input volume.
   - **Fluid Ribbon (Neon Wave)**: Continuous undulating ribbon with gradient crest illumination.
-- **Floating Status Pill**: A frameless, translucent bottom-center indicator that floats over your active app using `WS_EX_NOACTIVATE` and `WS_EX_TRANSPARENT` so it never steals focus or blocks mouse clicks (with a rounded-mask fallback when compositor transparency is unavailable).
+- **Floating Recording Widgets**: Four animated desktop indicator styles (**Aurora Pill**, **Compact Capsule**, **Spectrum Dock**, and **Halo Orb**) with configurable screen anchoring (**Bottom Center**, **Top Center**, **Bottom Right**). Built with `WS_EX_NOACTIVATE` and `WS_EX_TRANSPARENT` so typing focus stays untouched (with a rounded-mask fallback when compositor transparency is unavailable).
 - **Session History**: In-memory session feed with instant search filtering, detected language/device badges, and one-click copy.
 - **Staged Auto-Updater & Rollback**: Checks GitHub in the background on startup, validates downloaded packages before installation, backs up previous application files automatically, verifies launch health, and preserves `settings.json`, `.venv/`, and cached Whisper models across upgrades.
 - **Zero-Drop Hardware Hotkeys**: Uses direct Windows `GetAsyncKeyState` polling with hold delay and extra-key protection, immune to Windows idle hook timeouts.
@@ -85,8 +85,8 @@ Output is written to `dist\Rorishper\Rorishper.exe`.
 3. **Change Whisper Model & Language**:
    - In **Settings -> Transcription**, select from `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, or `large-v3`, then click **Reload**.
    - Choose `Auto · English + Hindi`, `English`, or `Hindi`.
-4. **Customize Visualizer & Preview Pill**:
-   - In **Settings -> Appearance**, switch between **Waveform**, **Glowing Bars**, and **Fluid Ribbon**, and click **Preview Pill** to test the floating overlay anytime.
+4. **Customize Visualizer & Floating Widget**:
+   - In **Settings -> Appearance**, switch visualizer style (**Waveform**, **Glowing Bars**, **Fluid Ribbon**), select your **Floating Widget Style** (**Aurora Pill**, **Compact Capsule**, **Spectrum Dock**, **Halo Orb**) and screen position, and click **Preview Widget** to test anytime.
 5. **System Tray**:
    - Closing the main window minimizes Rorishper to the system tray.
    - Click or double-click the tray icon to restore, or right-click for quick actions and **Quit Rorishper**.
@@ -108,6 +108,8 @@ Preferences are persisted atomically to `settings.json` in the application direc
   "idle_unload": true,
   "show_overlay": true,
   "animation_style": "Waveform (Audio-style)",
+  "overlay_style": "Aurora Pill",
+  "overlay_position": "bottom_center",
   "auto_update": true,
   "language": "auto",
   "config_version": 2
@@ -120,6 +122,8 @@ Preferences are persisted atomically to `settings.json` in the application direc
 | `model` | string | `"large-v3-turbo"` | Whisper model (`tiny`, `base`, `small`, `medium`, `large-v3-turbo`, `large-v3`) |
 | `language` | string | `"auto"` | Language mode (`"auto"` for English + Hindi, `"en"`, or `"hi"`) |
 | `animation_style` | string | `"Waveform (Audio-style)"` | Visualizer style (`Waveform (Audio-style)`, `Glowing Bars (Capsule)`, `Fluid Ribbon (Neon Wave)`) |
+| `overlay_style` | string | `"Aurora Pill"` | Floating widget style (`Aurora Pill`, `Compact Capsule`, `Spectrum Dock`, `Halo Orb`) |
+| `overlay_position` | string | `"bottom_center"` | Floating widget screen anchor (`bottom_center`, `top_center`, `bottom_right`) |
 | `paste` | boolean | `true` | Automatically paste transcript via `SendInput` `Ctrl+V` |
 | `idle_unload` | boolean | `true` | Release GPU VRAM after 5 minutes of inactivity |
 | `show_overlay` | boolean | `true` | Show the floating indicator pill while speaking or transcribing |

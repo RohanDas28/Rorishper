@@ -49,10 +49,10 @@ GITHUB_CODELOAD_BASE = os.environ.get("RORISHPER_CODELOAD_BASE", "https://codelo
 GITHUB_WEB_BASE = os.environ.get("RORISHPER_GITHUB_BASE", "https://github.com").rstrip("/")
 
 DEFAULT_VERSION = {
-    "version": "2.0.0",
-    "commit": "69ddd6e",
+    "version": "2.1.0",
+    "commit": "a680c09",
     "release_date": "2026-12-09",
-    "description": "PySide6 UI redesign, QPainter audio visualizers, session history, and staged auto-updater",
+    "description": "Floating widget styles (Aurora Pill, Compact Capsule, Spectrum Dock, Halo Orb), screen positioning, and animated preview",
 }
 
 PROTECTED_DIRS = {
@@ -218,7 +218,7 @@ def fetch_remote_commit_sha() -> tuple[str | None, str | None]:
 def check_for_updates() -> tuple[bool, dict, str]:
     """Check if an update is available on GitHub (Git mode or HTTP ZIP mode)."""
     local = get_local_version_info()
-    local_version = str(local.get("version", "2.0.0")).strip()
+    local_version = str(local.get("version", "2.1.0")).strip()
     local_commit = str(local.get("commit", "")).strip()
 
     if is_git_repo():

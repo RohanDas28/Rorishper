@@ -57,7 +57,7 @@ class AboutPage(QWidget):
 
         info_col = QVBoxLayout()
         info_col.setSpacing(3)
-        ver = version_info.get("version", "2.0.0")
+        ver = version_info.get("version", "2.1.0")
         commit = str(version_info.get("commit", ""))[:7]
         title_row = QHBoxLayout()
         title_row.setSpacing(8)

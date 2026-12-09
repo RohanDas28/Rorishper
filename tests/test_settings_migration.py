@@ -55,6 +55,8 @@ class SettingsMigrationTests(unittest.TestCase):
             self.assertFalse(mgr.idle_unload)
             self.assertTrue(mgr.show_overlay)
             self.assertEqual(mgr.animation_style, "Fluid Ribbon (Neon Wave)")
+            self.assertEqual(mgr.overlay_style, "Aurora Pill")
+            self.assertEqual(mgr.overlay_position, "bottom_center")
             self.assertFalse(mgr.auto_update)
             self.assertEqual(mgr.language, "auto")
             self.assertEqual(mgr.model_paths, {"small": "C:/custom/models/small"})

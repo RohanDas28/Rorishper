@@ -1,6 +1,6 @@
 {
-  "version": "2.0.0",
-  "commit": "69ddd6e",
+  "version": "2.1.0",
+  "commit": "a680c09",
   "release_date": "2026-12-09",
-  "description": "PySide6 UI redesign, QPainter audio visualizers, session history, and staged auto-updater"
+  "description": "Floating widget styles (Aurora Pill, Compact Capsule, Spectrum Dock, Halo Orb), screen positioning, and animated preview"
 }

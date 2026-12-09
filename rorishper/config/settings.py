@@ -18,6 +18,8 @@ from rorishper.constants import (
     DEFAULT_HOTKEY,
     DEFAULTS,
     LANGUAGE_OPTIONS,
+    OVERLAY_POSITIONS,
+    OVERLAY_STYLES,
     WHISPER_MODELS,
 )
 
@@ -309,6 +311,29 @@ def _normalize_language(raw_lang: Any) -> str:
     return "auto"
 
 
+def _normalize_overlay_style(raw_style: Any) -> str:
+    if isinstance(raw_style, str):
+        if raw_style in OVERLAY_STYLES:
+            return raw_style
+        low = raw_style.strip().lower()
+        if "compact" in low or "micro" in low:
+            return "Compact Capsule"
+        if "dock" in low or "spectrum" in low:
+            return "Spectrum Dock"
+        if "orb" in low or "halo" in low:
+            return "Halo Orb"
+    return "Aurora Pill"
+
+
+def _normalize_overlay_position(raw_pos: Any) -> str:
+    valid = {code for code, _ in OVERLAY_POSITIONS}
+    if isinstance(raw_pos, str):
+        low = raw_pos.strip().lower()
+        if low in valid:
+            return low
+    return "bottom_center"
+
+
 def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -389,6 +414,8 @@ class SettingsManager:
         merged["idle_unload"] = _coerce_bool(merged.get("idle_unload"), DEFAULTS["idle_unload"])
         merged["show_overlay"] = _coerce_bool(merged.get("show_overlay"), DEFAULTS["show_overlay"])
         merged["animation_style"] = _normalize_animation_style(merged.get("animation_style"))
+        merged["overlay_style"] = _normalize_overlay_style(merged.get("overlay_style"))
+        merged["overlay_position"] = _normalize_overlay_position(merged.get("overlay_position"))
         merged["auto_update"] = _coerce_bool(merged.get("auto_update"), DEFAULTS["auto_update"])
         merged["language"] = _normalize_language(merged.get("language"))
         merged["config_version"] = CONFIG_SCHEMA_VERSION
@@ -427,6 +454,10 @@ class SettingsManager:
                 self._data["hotkey"] = _normalize_hotkey_value(value)
             elif key == "animation_style":
                 self._data["animation_style"] = _normalize_animation_style(value)
+            elif key == "overlay_style":
+                self._data["overlay_style"] = _normalize_overlay_style(value)
+            elif key == "overlay_position":
+                self._data["overlay_position"] = _normalize_overlay_position(value)
             elif key == "language":
                 self._data["language"] = _normalize_language(value)
             elif key in ("paste", "idle_unload", "show_overlay", "auto_update"):
@@ -468,6 +499,14 @@ class SettingsManager:
         return str(self._data.get("animation_style", DEFAULTS["animation_style"]))
 
     @property
+    def overlay_style(self) -> str:
+        return str(self._data.get("overlay_style", DEFAULTS["overlay_style"]))
+
+    @property
+    def overlay_position(self) -> str:
+        return str(self._data.get("overlay_position", DEFAULTS["overlay_position"]))
+
+    @property
     def auto_update(self) -> bool:
         return bool(self._data.get("auto_update", True))
 
@@ -482,6 +521,16 @@ class SettingsManager:
         if "ribbon" in val:
             return "ribbon"
         return "waveform"
+
+    def get_overlay_style_key(self) -> str:
+        val = self.overlay_style.lower()
+        if "compact" in val:
+            return "compact_capsule"
+        if "dock" in val or "spectrum" in val:
+            return "spectrum_dock"
+        if "orb" in val or "halo" in val:
+            return "halo_orb"
+        return "aurora_pill"
 
     @staticmethod
     def available_models(current_model: str | None = None) -> list[str]:
