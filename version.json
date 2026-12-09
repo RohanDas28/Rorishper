@@ -1,6 +1,6 @@
 {
-  "version": "2.1.0",
-  "commit": "a680c09",
+  "version": "2.1.1",
+  "commit": "30010df",
   "release_date": "2026-12-09",
-  "description": "Floating widget styles (Aurora Pill, Compact Capsule, Spectrum Dock, Halo Orb), screen positioning, and animated preview"
+  "description": "Centralize version resolution to version.json across package, UI, and updater"
 }

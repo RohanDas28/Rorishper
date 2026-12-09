@@ -8,6 +8,7 @@ import time
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
+from rorishper import __version__
 from rorishper.app.state_manager import STATE_LABELS, RuntimeStateManager
 from rorishper.config.settings import SettingsManager
 from rorishper.constants import DEFAULT_HOTKEY, IDLE_UNLOAD_SECONDS
@@ -223,7 +224,7 @@ class AppController(QObject):
         self.window.home_page.set_status_message(self.state_mgr.status_text, self.state_mgr.status_tone)
         self._refresh_telemetry()
 
-        ver = self._version_info.get("version", "2.1.0")
+        ver = self._version_info.get("version", __version__)
         commit = str(self._version_info.get("commit", ""))[:7]
         ver_text = f"Installed: v{ver} ({commit})" if commit else f"Installed: v{ver}"
         self.window.settings_page.set_update_state(
@@ -642,7 +643,7 @@ class AppController(QObject):
                 allow_dismiss=True,
             )
         else:
-            ver = self._version_info.get("version", "2.1.0")
+            ver = self._version_info.get("version", __version__)
             commit = str(self._version_info.get("commit", ""))[:7]
             if is_manual:
                 self.window.settings_page.set_update_state(

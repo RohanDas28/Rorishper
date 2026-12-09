@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from rorishper import __version__
 from rorishper.constants import APP_NAME, APP_TAGLINE, AUTHOR_NAME, AUTHOR_URL, CONFIG_PATH
 from rorishper.ui.styles.theme import Palette, load_brand_pixmap, ui_font
 from rorishper.ui.widgets.animated_controls import AnimatedButton
@@ -57,7 +58,7 @@ class AboutPage(QWidget):
 
         info_col = QVBoxLayout()
         info_col.setSpacing(3)
-        ver = version_info.get("version", "2.1.0")
+        ver = version_info.get("version", __version__)
         commit = str(version_info.get("commit", ""))[:7]
         title_row = QHBoxLayout()
         title_row.setSpacing(8)

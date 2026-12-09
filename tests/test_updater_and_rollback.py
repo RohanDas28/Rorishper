@@ -68,6 +68,13 @@ class _TestHTTPServer:
 
 
 class UpdaterAndRollbackTests(unittest.TestCase):
+    def test_single_source_version_matches_version_json(self) -> None:
+        import rorishper
+
+        expected = json.loads((Path(updater.__file__).parent / "version.json").read_text(encoding="utf-8"))["version"]
+        self.assertEqual(rorishper.__version__, expected)
+        self.assertEqual(updater.get_local_version_info()["version"], expected)
+
     def _configure_temp_updater_paths(self, root: Path):
         return (
             patch.object(updater, "APP_DIR", root),

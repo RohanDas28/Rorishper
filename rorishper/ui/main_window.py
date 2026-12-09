@@ -7,6 +7,7 @@ from typing import Callable
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QMainWindow, QVBoxLayout, QWidget
 
+from rorishper import __version__
 from rorishper.constants import APP_NAME
 from rorishper.platform.win32 import apply_dark_rounded_window
 from rorishper.ui.pages.about_page import AboutPage
@@ -51,7 +52,7 @@ class MainWindow(QMainWindow):
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.setSpacing(0)
 
-        self.sidebar = SidebarNav(version=version_info.get("version", "2.1.0"))
+        self.sidebar = SidebarNav(version=version_info.get("version", __version__))
         shell_layout.addWidget(self.sidebar)
 
         workspace = QFrame()

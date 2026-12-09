@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from rorishper import __version__
 from rorishper.constants import ANIMATION_STYLES, LANGUAGE_OPTIONS, OVERLAY_POSITIONS, OVERLAY_STYLES
 from rorishper.ui.styles.theme import Palette, ui_font
 from rorishper.ui.widgets.animated_controls import (
@@ -362,7 +363,7 @@ class SettingsPage(QWidget):
         self.update_action_btn.clicked.connect(self._on_update_action_clicked)
         uc_layout.addWidget(self.update_action_btn)
 
-        ver_str = version_info.get("version", "2.1.0")
+        ver_str = version_info.get("version", __version__)
         commit_str = str(version_info.get("commit", ""))[:7]
         ver_label = f"Installed: v{ver_str} ({commit_str})" if commit_str else f"Installed: v{ver_str}"
         self._update_row_desc = QLabel(ver_label)

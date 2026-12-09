@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from rorishper import __version__
 from rorishper.constants import APP_NAME
 from rorishper.ui.styles.theme import Palette, load_brand_pixmap, svg_icon, ui_font
 from rorishper.ui.widgets.animated_controls import StatusDot
@@ -156,7 +157,7 @@ class SidebarNav(QFrame):
 
     page_selected = Signal(str)
 
-    def __init__(self, version: str = "2.1.0", parent: QWidget | None = None):
+    def __init__(self, version: str = __version__, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("SidebarRail")
         self.setFixedWidth(214)
