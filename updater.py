@@ -38,10 +38,10 @@ BRANCH = "main"
 
 # Default metadata fallback
 DEFAULT_VERSION = {
-    "version": "1.1.0",
-    "commit": "dea6bdd",
+    "version": "1.1.1",
+    "commit": "768e496",
     "release_date": "2026-12-09",
-    "description": "Silent startup, smooth per-pixel alpha floating pill, and UI polish"
+    "description": "Single-instance guard, CPU fallback, SendInput paste, and updater fixes"
 }
 
 
@@ -170,6 +170,7 @@ def check_for_updates() -> tuple[bool, dict, str]:
                     update_info = {
                         "local_commit": rev_local[:7],
                         "remote_commit": rev_remote[:7],
+                        "remote_full": rev_remote,
                         "mode": "git",
                     }
                     return True, update_info, f"New version available ({rev_remote[:7]})"
@@ -188,6 +189,7 @@ def check_for_updates() -> tuple[bool, dict, str]:
         update_info = {
             "local_commit": local_commit or "initial",
             "remote_commit": remote_short,
+            "remote_full": remote_full or "",
             "mode": "git" if is_git_repo() else "download",
         }
         return True, update_info, f"New version available ({remote_short})"
@@ -206,15 +208,19 @@ def apply_update(update_info: dict | None = None) -> tuple[bool, str]:
     # 1. GIT UPDATE PATH
     if is_git_repo():
         try:
-            # Stash any uncommitted tracked changes to avoid merge conflicts
-            _run_hidden(["git", "stash"], timeout=5)
+            # Stash uncommitted tracked changes only if working tree is dirty
+            status_res = _run_hidden(["git", "status", "--porcelain"], timeout=5, text=True)
+            did_stash = False
+            if status_res.returncode == 0 and status_res.stdout.strip():
+                stash_res = _run_hidden(["git", "stash", "push", "-m", "rorishper-auto-updater"], timeout=5, text=True)
+                did_stash = stash_res.returncode == 0 and "No local changes to save" not in stash_res.stdout
+
             pull_res = _run_hidden(["git", "pull", "--ff-only", "origin", BRANCH], timeout=25, text=True)
             if pull_res.returncode != 0:
-                # If fast-forward failed, try normal pull
                 pull_res = _run_hidden(["git", "pull", "origin", BRANCH], timeout=25, text=True)
 
-            # Pop stash if we stashed anything
-            _run_hidden(["git", "stash", "pop"], timeout=5)
+            if did_stash:
+                _run_hidden(["git", "stash", "pop"], timeout=5)
 
             if pull_res.returncode != 0:
                 return False, f"Git pull failed: {pull_res.stderr.strip()[:100]}"
@@ -224,10 +230,15 @@ def apply_update(update_info: dict | None = None) -> tuple[bool, str]:
 
     # 2. ZIP DOWNLOAD PATH (Git-less)
     else:
-        zip_urls = [
+        remote_full = str((update_info or {}).get("remote_full", "")).strip()
+        is_full_sha = len(remote_full) == 40 and all(c in "0123456789abcdefABCDEF" for c in remote_full)
+        zip_urls = []
+        if is_full_sha:
+            zip_urls.append(f"https://codeload.github.com/{REPO_OWNER}/{REPO_NAME}/zip/{remote_full}")
+        zip_urls.extend([
             f"https://codeload.github.com/{REPO_OWNER}/{REPO_NAME}/zip/refs/heads/{BRANCH}",
             f"https://github.com/{REPO_OWNER}/{REPO_NAME}/archive/refs/heads/{BRANCH}.zip",
-        ]
+        ])
         download_success = False
         last_error = None
 
@@ -252,12 +263,20 @@ def apply_update(update_info: dict | None = None) -> tuple[bool, str]:
                     return False, f"Failed to download update package: {last_error}"
 
                 extract_dir = Path(tmpdir) / "extracted"
+                extract_dir.mkdir(parents=True, exist_ok=True)
+                extract_root = extract_dir.resolve()
                 with zipfile.ZipFile(zip_path, "r") as zf:
+                    for info in zf.infolist():
+                        target_path = (extract_root / info.filename).resolve()
+                        if target_path != extract_root and extract_root not in target_path.parents:
+                            return False, "Unsafe path in update archive"
                     zf.extractall(extract_dir)
 
-                # Locate extracted root folder (typically Rorishper-main)
+                # Locate extracted root folder (typically Rorishper-main or Rorishper-<sha>)
                 subfolders = [p for p in extract_dir.iterdir() if p.is_dir()]
                 source_root = subfolders[0] if subfolders else extract_dir
+                if not (source_root / "app.py").is_file():
+                    return False, "Update archive missing application entry point"
 
                 # Copy files over, protecting user config, venv, and cache
                 protected_dir_names = {
