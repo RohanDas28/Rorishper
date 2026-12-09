@@ -38,11 +38,37 @@ BRANCH = "main"
 
 # Default metadata fallback
 DEFAULT_VERSION = {
-    "version": "1.0.1",
-    "commit": "075fced",
-    "release_date": "2026-11-21",
-    "description": "Auto-update support"
+    "version": "1.1.0",
+    "commit": "dea6bdd",
+    "release_date": "2026-12-09",
+    "description": "Silent startup, smooth per-pixel alpha floating pill, and UI polish"
 }
+
+
+def _subprocess_kwargs() -> dict:
+    """Return kwargs that suppress console windows on Windows."""
+    if os.name != "nt":
+        return {}
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0  # SW_HIDE
+    return {
+        "creationflags": subprocess.CREATE_NO_WINDOW,
+        "startupinfo": si,
+    }
+
+
+def _run_hidden(cmd: list[str], timeout: int = 10, text: bool = False) -> subprocess.CompletedProcess:
+    """Run a subprocess without spawning a visible terminal window."""
+    return subprocess.run(
+        cmd,
+        cwd=str(APP_DIR),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=text,
+        timeout=timeout,
+        **_subprocess_kwargs(),
+    )
 
 
 def _file_md5(path: Path) -> str:
@@ -61,14 +87,7 @@ def is_git_repo() -> bool:
     if not git_dir.is_dir():
         return False
     try:
-        res = subprocess.run(
-            ["git", "rev-parse", "--is-inside-work-tree"],
-            cwd=str(APP_DIR),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=3,
-        )
+        res = _run_hidden(["git", "rev-parse", "--is-inside-work-tree"], timeout=3, text=True)
         return res.returncode == 0
     except (FileNotFoundError, subprocess.SubprocessError):
         return False
@@ -87,14 +106,7 @@ def get_local_version_info() -> dict:
 
     if is_git_repo():
         try:
-            res = subprocess.run(
-                ["git", "rev-parse", "--short", "HEAD"],
-                cwd=str(APP_DIR),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=2,
-            )
+            res = _run_hidden(["git", "rev-parse", "--short", "HEAD"], timeout=2, text=True)
             if res.returncode == 0 and res.stdout.strip():
                 info["commit"] = res.stdout.strip()
         except Exception:
@@ -148,29 +160,11 @@ def check_for_updates() -> tuple[bool, dict, str]:
     # If git is available, we can also check git fetch
     if is_git_repo():
         try:
-            fetch_res = subprocess.run(
-                ["git", "fetch", "--quiet", "origin", BRANCH],
-                cwd=str(APP_DIR),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=8,
-            )
+            fetch_res = _run_hidden(["git", "fetch", "--quiet", "origin", BRANCH], timeout=8)
             if fetch_res.returncode == 0:
                 # Compare HEAD with origin/main
-                rev_local = subprocess.run(
-                    ["git", "rev-parse", "HEAD"],
-                    cwd=str(APP_DIR),
-                    stdout=subprocess.PIPE,
-                    text=True,
-                    timeout=2,
-                ).stdout.strip()
-                rev_remote = subprocess.run(
-                    ["git", "rev-parse", f"origin/{BRANCH}"],
-                    cwd=str(APP_DIR),
-                    stdout=subprocess.PIPE,
-                    text=True,
-                    timeout=2,
-                ).stdout.strip()
+                rev_local = _run_hidden(["git", "rev-parse", "HEAD"], timeout=2, text=True).stdout.strip()
+                rev_remote = _run_hidden(["git", "rev-parse", f"origin/{BRANCH}"], timeout=2, text=True).stdout.strip()
 
                 if rev_local and rev_remote and rev_local != rev_remote:
                     update_info = {
@@ -213,40 +207,14 @@ def apply_update(update_info: dict | None = None) -> tuple[bool, str]:
     if is_git_repo():
         try:
             # Stash any uncommitted tracked changes to avoid merge conflicts
-            subprocess.run(
-                ["git", "stash"],
-                cwd=str(APP_DIR),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=5,
-            )
-            pull_res = subprocess.run(
-                ["git", "pull", "--ff-only", "origin", BRANCH],
-                cwd=str(APP_DIR),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=25,
-            )
+            _run_hidden(["git", "stash"], timeout=5)
+            pull_res = _run_hidden(["git", "pull", "--ff-only", "origin", BRANCH], timeout=25, text=True)
             if pull_res.returncode != 0:
                 # If fast-forward failed, try normal pull
-                pull_res = subprocess.run(
-                    ["git", "pull", "origin", BRANCH],
-                    cwd=str(APP_DIR),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    timeout=25,
-                )
+                pull_res = _run_hidden(["git", "pull", "origin", BRANCH], timeout=25, text=True)
 
             # Pop stash if we stashed anything
-            subprocess.run(
-                ["git", "stash", "pop"],
-                cwd=str(APP_DIR),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=5,
-            )
+            _run_hidden(["git", "stash", "pop"], timeout=5)
 
             if pull_res.returncode != 0:
                 return False, f"Git pull failed: {pull_res.stderr.strip()[:100]}"
@@ -329,13 +297,7 @@ def apply_update(update_info: dict | None = None) -> tuple[bool, str]:
             if venv_python.is_file():
                 python_exe = str(venv_python)
 
-            subprocess.run(
-                [python_exe, "-m", "pip", "install", "-r", str(REQUIREMENTS_FILE)],
-                cwd=str(APP_DIR),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=60,
-            )
+            _run_hidden([python_exe, "-m", "pip", "install", "-r", str(REQUIREMENTS_FILE)], timeout=60)
         except Exception:
             pass
 

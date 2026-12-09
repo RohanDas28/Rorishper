@@ -108,18 +108,28 @@ register_cuda_dll_dirs()
 from faster_whisper import WhisperModel, download_model
 
 
+_FONT_CACHE: dict[tuple[int, bool], ImageFont.ImageFont] = {}
+
+
 def get_system_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
-    """Load Segoe UI or Arial from Windows fonts directory with safe fallback."""
+    """Load Segoe UI or Arial from Windows fonts directory with caching and safe fallback."""
+    key = (size, bold)
+    if key in _FONT_CACHE:
+        return _FONT_CACHE[key]
     names = ["segoeuib.ttf", "segoeui.ttf", "arialbd.ttf", "arial.ttf"] if bold else ["segoeui.ttf", "arial.ttf"]
     win_fonts = Path(os.environ.get("WINDIR", "C:\\Windows")) / "Fonts"
     for name in names:
         p = win_fonts / name
         if p.exists():
             try:
-                return ImageFont.truetype(str(p), size)
+                font = ImageFont.truetype(str(p), size)
+                _FONT_CACHE[key] = font
+                return font
             except Exception:
                 continue
-    return ImageFont.load_default()
+    font = ImageFont.load_default()
+    _FONT_CACHE[key] = font
+    return font
 
 
 def load_settings():
@@ -215,31 +225,30 @@ def _get_overlay_base(w: int, h: int, scale: int = 2) -> Image.Image:
     pad = 10 * scale
     rx1, ry1, rx2, ry2 = pad, pad, sw - pad, sh - pad
     radius = (ry2 - ry1) // 2
-    border_w = int(2.2 * scale)
+    border_w = max(2, int(1.8 * scale))
 
     base = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
 
-    # 1. Diffused outer glow in Electric Purple (#5842D2) with Soft Lavender highlight
+    # 1. Soft diffused outer glow in Electric Purple (#5842D2) with Soft Lavender accent
     glow = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
     gd = ImageDraw.Draw(glow)
     gd.rounded_rectangle(
-        (rx1 - 3 * scale, ry1 - 3 * scale, rx2 + 3 * scale, ry2 + 3 * scale),
-        radius=radius + 3 * scale,
-        fill=(*RGB_BORDER_GLOW, 125),
+        (rx1 - 2 * scale, ry1 - 2 * scale, rx2 + 2 * scale, ry2 + 2 * scale),
+        radius=radius + 2 * scale,
+        fill=(*RGB_BORDER_GLOW, 95),
     )
-    # Right-side lavender accent glow
     gd.rounded_rectangle(
-        (rx2 - 130 * scale, ry1 - 3 * scale, rx2 + 3 * scale, ry2 + 3 * scale),
-        radius=radius + 3 * scale,
-        fill=(*RGB_WAVE_ACCENT, 85),
+        (rx2 - 120 * scale, ry1 - 2 * scale, rx2 + 2 * scale, ry2 + 2 * scale),
+        radius=radius + 2 * scale,
+        fill=(*RGB_WAVE_ACCENT, 65),
     )
-    glow = glow.filter(ImageFilter.GaussianBlur(7 * scale))
+    glow = glow.filter(ImageFilter.GaussianBlur(5 * scale))
     base.paste(glow, (0, 0), glow)
 
     d = ImageDraw.Draw(base)
 
-    # 2. Pill background: Deep Navy #151727 with high opacity
-    d.rounded_rectangle((rx1, ry1, rx2, ry2), radius=radius, fill=(*RGB_COMP_BG, 248))
+    # 2. Translucent glass pill background: Deep Navy #151727
+    d.rounded_rectangle((rx1, ry1, rx2, ry2), radius=radius, fill=(*RGB_COMP_BG, 236))
 
     # 3. Seamless gradient border: Neon Blue -> Electric Purple -> Soft Lavender
     grad = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
@@ -256,210 +265,125 @@ def _get_overlay_base(w: int, h: int, scale: int = 2) -> Image.Image:
             r = int(RGB_BORDER_GLOW[0] + (RGB_WAVE_ACCENT[0] - RGB_BORDER_GLOW[0]) * u)
             g = int(RGB_BORDER_GLOW[1] + (RGB_WAVE_ACCENT[1] - RGB_BORDER_GLOW[1]) * u)
             b = int(RGB_BORDER_GLOW[2] + (RGB_WAVE_ACCENT[2] - RGB_BORDER_GLOW[2]) * u)
-        gd_grad.line([(x, 0), (x, sh)], fill=(r, g, b, 255))
+        gd_grad.line([(x, 0), (x, sh)], fill=(r, g, b, 235))
 
     mask = Image.new("L", (sw, sh), 0)
     md = ImageDraw.Draw(mask)
     md.rounded_rectangle((rx1, ry1, rx2, ry2), radius=radius, outline=255, width=border_w)
     base.paste(grad, (0, 0), mask)
 
-    # Top specular rim line
-    d.line([(rx1 + radius, ry1), (rx2 - radius, ry1)], fill=(245, 245, 255, 130), width=int(1.2 * scale))
+    # Top specular rim highlight
+    d.line([(rx1 + radius, ry1 + 1), (rx2 - radius, ry1 + 1)], fill=(245, 245, 255, 90), width=max(1, int(1.0 * scale)))
 
     _OVERLAY_BASE_CACHE[key] = base
     return base
 
 
-def render_hero_visualizer_image(w: int, h: int, style: str, state: str, frame: int, rms: float) -> Image.Image:
-    """Render anti-aliased visualizer for the main window hero container."""
-    scale = 2
-    sw, sh = int(w * scale), int(h * scale)
-    img = Image.new("RGBA", (sw, sh), (*RGB_HERO_BOX, 255))
-    d = ImageDraw.Draw(img)
-
-    pad = int(10 * scale)
-    vw = sw - 2 * pad
-    cy = sh // 2
-
+def _draw_visualizer(
+    d: ImageDraw.ImageDraw,
+    vx_start: int,
+    cy: int,
+    vw: int,
+    max_amp: float,
+    scale: int,
+    style: str,
+    state: str,
+    phase: float,
+    rms: float,
+    num_bars: int = 11,
+):
+    """Draw anti-aliased audio visualizer using continuous phase (seconds) and smoothed RMS."""
     if style == "bars":
-        num_bars = 13
-        bar_w = int(5.5 * scale)
+        bar_w = int(5.2 * scale)
         gap = (vw - num_bars * bar_w) / max(1, num_bars - 1)
-        max_h = (sh - 2 * pad) * 0.85
-        for i in range(num_bars):
-            bx = int(pad + i * (bar_w + gap))
-            env = math.sin((i + 1) / (num_bars + 1) * math.pi)
-            if state == "listening":
-                osc = math.sin(frame * 0.22 + i * 0.75) * 0.3 + 0.7
-                h_val = max(int(6 * scale), int(max_h * (0.22 + 0.78 * rms) * env * osc))
-            elif state in ("transcribing", "loading", "waking"):
-                osc = math.sin(frame * 0.18 - i * 0.5) * 0.35 + 0.65
-                h_val = max(int(6 * scale), int(max_h * 0.60 * env * osc))
-            else:
-                osc = math.sin(frame * 0.08 + i * 0.35) * 0.2 + 0.8
-                h_val = max(int(5 * scale), int(max_h * 0.32 * env * osc))
-
-            t = i / max(1, num_bars - 1)
-            r = int(RGB_WAVE_HIGHLIGHT[0] + (RGB_WAVE_ACCENT[0] - RGB_WAVE_HIGHLIGHT[0]) * t)
-            g = int(RGB_WAVE_HIGHLIGHT[1] + (RGB_WAVE_ACCENT[1] - RGB_WAVE_HIGHLIGHT[1]) * t)
-            b = int(RGB_WAVE_HIGHLIGHT[2] + (RGB_WAVE_ACCENT[2] - RGB_WAVE_HIGHLIGHT[2]) * t)
-            d.rounded_rectangle((bx, cy - h_val // 2, bx + bar_w, cy + h_val // 2),
-                                radius=bar_w // 2, fill=(r, g, b, 255))
-            # Center subtle gloss dot
-            highlight_h = max(int(3 * scale), int(h_val * 0.35))
-            d.rounded_rectangle((bx + 1 * scale, cy - highlight_h // 2, bx + bar_w - 1 * scale, cy + highlight_h // 2),
-                                radius=bar_w // 2, fill=(245, 245, 255, 140))
-
-    elif style == "ribbon":
-        xs = np.linspace(0, vw, int(vw))
-        env = (0.5 * (1.0 - np.cos(2.0 * np.pi * xs / max(1, vw)))) ** 1.2
-        energy = (0.2 + 0.8 * rms) if state == "listening" else 0.45
-        max_amp = (sh - 2 * pad) * 0.50
-        y_top = cy + np.sin(xs * 0.045 + frame * 0.14) * max_amp * energy * env
-        y_bot = cy + np.sin(xs * 0.045 + frame * 0.14 + 1.2) * max_amp * energy * env * 0.7
-        pts = [(pad + int(x), int(yt)) for x, yt in zip(xs, y_top)]
-        pts += [(pad + int(x), int(yb)) for x, yb in reversed(list(zip(xs, y_bot)))]
-        if len(pts) > 2:
-            d.polygon(pts, fill=(*RGB_WAVE_SHADOW, 160))
-        for i in range(len(xs) - 1):
-            t = i / max(1, len(xs) - 1)
-            r = int(RGB_WAVE_HIGHLIGHT[0] + (RGB_WAVE_ACCENT[0] - RGB_WAVE_HIGHLIGHT[0]) * t)
-            g = int(RGB_WAVE_HIGHLIGHT[1] + (RGB_WAVE_ACCENT[1] - RGB_WAVE_HIGHLIGHT[1]) * t)
-            b = int(RGB_WAVE_HIGHLIGHT[2] + (RGB_WAVE_ACCENT[2] - RGB_WAVE_HIGHLIGHT[2]) * t)
-            d.line([(pad + int(xs[i]), int(y_top[i])), (pad + int(xs[i + 1]), int(y_top[i + 1]))],
-                   fill=(r, g, b, 250), width=max(1, int(2.4 * scale)))
-
-    else:  # waveform (Audio-style)
-        xs = np.linspace(0, vw, int(vw))
-        env = (0.5 * (1.0 - np.cos(2.0 * np.pi * xs / max(1, vw)))) ** 1.3
-        energy = (0.25 + 0.75 * rms) if state == "listening" else (0.42 + 0.16 * math.sin(frame * 0.14))
-        max_amp = (sh - 2 * pad) * 0.56
-        k = 2.0 * np.pi / max(1, vw) * 3.2
-
-        # 1. Backing glow & shadow wave
-        w_fill = np.sin(xs * k + frame * 0.13) * np.cos(xs * k * 0.5 - frame * 0.07)
-        y_fill = cy + w_fill * max_amp * energy * env
-        pts_fill = [(pad + int(x), int(y)) for x, y in zip(xs, y_fill)]
-        pts_fill += [(pad + int(x), int(cy - (y - cy) * 0.65)) for x, y in reversed(list(zip(xs, y_fill)))]
-        if len(pts_fill) > 2:
-            d.polygon(pts_fill, fill=(*RGB_BORDER_GLOW, 90))
-
-        # 2. Secondary soft lavender harmonic wave
-        w_acc = np.sin(xs * k * 1.3 + frame * 0.19 + 1.2) * env
-        y_acc = cy + w_acc * max_amp * energy * 0.75
-        pts_acc = [(pad + int(x), int(y)) for x, y in zip(xs, y_acc)]
-        for i in range(len(pts_acc) - 1):
-            d.line([pts_acc[i], pts_acc[i + 1]], fill=(*RGB_WAVE_ACCENT, 220), width=max(1, int(2.0 * scale)))
-
-        # 3. Primary luminous neon blue wave
-        w_main = np.sin(xs * k - frame * 0.15) * env
-        y_main = cy + w_main * max_amp * energy * 1.05
-        pts_main = [(pad + int(x), int(y)) for x, y in zip(xs, y_main)]
-        for i in range(len(pts_main) - 1):
-            t = i / max(1, len(pts_main) - 1)
-            r = int(RGB_WAVE_HIGHLIGHT[0] + (RGB_WAVE_ACCENT[0] - RGB_WAVE_HIGHLIGHT[0]) * t)
-            g = int(RGB_WAVE_HIGHLIGHT[1] + (RGB_WAVE_ACCENT[1] - RGB_WAVE_HIGHLIGHT[1]) * t)
-            b = int(RGB_WAVE_HIGHLIGHT[2] + (RGB_WAVE_ACCENT[2] - RGB_WAVE_HIGHLIGHT[2]) * t)
-            d.line([pts_main[i], pts_main[i + 1]], fill=(r, g, b, 255), width=max(1, int(2.8 * scale)))
-
-    return img.resize((w, h), Image.Resampling.LANCZOS)
-
-
-def render_overlay_pill_image(w: int, h: int, style: str, state: str, frame: int, rms: float, text: str) -> Image.Image:
-    """Render high-end translucent glass pill with neon gradient glow and crisp typography."""
-    scale = 2
-    sw, sh = int(w * scale), int(h * scale)
-    pad = int(10 * scale)
-
-    # Copy cached precomputed base pill (background, outer glow, and gradient border)
-    base = _get_overlay_base(w, h, scale)
-    img = base.copy()
-    d = ImageDraw.Draw(img)
-
-    cy = sh // 2
-
-    # Visualizer Region
-    vx_start = pad + int(18 * scale)
-    vx_end = pad + int(112 * scale)
-    vw = vx_end - vx_start
-
-    if style == "bars":
-        # Capsule Equalizer Bars (Reference Image 2)
-        num_bars = 9
-        bar_w = int(5.5 * scale)
-        gap = (vw - num_bars * bar_w) / max(1, num_bars - 1)
-        max_h = (sh - 2 * pad) * 0.72
-
+        max_h = max_amp * 1.65
         for i in range(num_bars):
             bx = int(vx_start + i * (bar_w + gap))
             env = math.sin((i + 1) / (num_bars + 1) * math.pi)
             if state == "listening":
-                osc = math.sin(frame * 0.22 + i * 0.75) * 0.3 + 0.7
-                h_val = max(int(6 * scale), int(max_h * (0.2 + 0.8 * rms) * env * osc))
+                osc = math.sin(phase * 6.5 + i * 0.72) * 0.28 + 0.72
+                h_val = max(int(6 * scale), int(max_h * (0.22 + 0.78 * rms) * env * osc))
             elif state in ("transcribing", "loading", "waking"):
-                osc = math.sin(frame * 0.18 - i * 0.55) * 0.35 + 0.65
-                h_val = max(int(6 * scale), int(max_h * 0.55 * env * osc))
+                osc = math.sin(phase * 5.2 - i * 0.52) * 0.35 + 0.65
+                h_val = max(int(6 * scale), int(max_h * 0.56 * env * osc))
+            elif state == "done":
+                h_val = max(int(5 * scale), int(max_h * 0.30 * env))
             else:
-                osc = math.sin(frame * 0.08 + i * 0.35) * 0.2 + 0.8
-                h_val = max(int(5 * scale), int(max_h * 0.26 * env * osc))
+                osc = math.sin(phase * 2.4 + i * 0.35) * 0.18 + 0.82
+                h_val = max(int(5 * scale), int(max_h * 0.28 * env * osc))
 
             t = i / max(1, num_bars - 1)
             r = int(RGB_WAVE_HIGHLIGHT[0] + (RGB_WAVE_ACCENT[0] - RGB_WAVE_HIGHLIGHT[0]) * t)
             g = int(RGB_WAVE_HIGHLIGHT[1] + (RGB_WAVE_ACCENT[1] - RGB_WAVE_HIGHLIGHT[1]) * t)
             b = int(RGB_WAVE_HIGHLIGHT[2] + (RGB_WAVE_ACCENT[2] - RGB_WAVE_HIGHLIGHT[2]) * t)
-
-            d.rounded_rectangle((bx, cy - h_val // 2, bx + bar_w, cy + h_val // 2),
-                                radius=bar_w // 2, fill=(r, g, b, 255))
-            # Subtle center highlight dot
+            d.rounded_rectangle(
+                (bx, cy - h_val // 2, bx + bar_w, cy + h_val // 2),
+                radius=bar_w // 2,
+                fill=(r, g, b, 255),
+            )
             highlight_h = max(int(3 * scale), int(h_val * 0.35))
-            d.rounded_rectangle((bx + 1 * scale, cy - highlight_h // 2, bx + bar_w - 1 * scale, cy + highlight_h // 2),
-                                radius=bar_w // 2, fill=(245, 245, 255, 140))
+            d.rounded_rectangle(
+                (bx + scale, cy - highlight_h // 2, bx + bar_w - scale, cy + highlight_h // 2),
+                radius=bar_w // 2,
+                fill=(245, 245, 255, 135),
+            )
 
     elif style == "ribbon":
-        # Fluid Ribbon
         xs = np.linspace(0, vw, int(vw))
         env = (0.5 * (1.0 - np.cos(2.0 * np.pi * xs / max(1, vw)))) ** 1.2
-        energy = (0.2 + 0.8 * rms) if state == "listening" else 0.45
-        max_amp = (sh - 2 * pad) * 0.42
-        y_top = cy + np.sin(xs * 0.05 + frame * 0.14) * max_amp * energy * env
-        y_bot = cy + np.sin(xs * 0.05 + frame * 0.14 + 1.3) * max_amp * energy * env * 0.7
+        if state == "listening":
+            energy = 0.20 + 0.80 * rms
+        elif state in ("transcribing", "loading", "waking"):
+            energy = 0.45 + 0.12 * math.sin(phase * 4.5)
+        elif state == "done":
+            energy = 0.22
+        else:
+            energy = 0.32
+
+        y_top = cy + np.sin(xs * 0.048 + phase * 4.2) * max_amp * energy * env
+        y_bot = cy + np.sin(xs * 0.048 + phase * 4.2 + 1.25) * max_amp * energy * env * 0.72
         pts = [(vx_start + int(x), int(yt)) for x, yt in zip(xs, y_top)]
         pts += [(vx_start + int(x), int(yb)) for x, yb in reversed(list(zip(xs, y_bot)))]
         if len(pts) > 2:
-            d.polygon(pts, fill=(*RGB_WAVE_SHADOW, 170))
+            d.polygon(pts, fill=(*RGB_WAVE_SHADOW, 165))
         for i in range(len(xs) - 1):
             t = i / max(1, len(xs) - 1)
             r = int(RGB_WAVE_HIGHLIGHT[0] + (RGB_WAVE_ACCENT[0] - RGB_WAVE_HIGHLIGHT[0]) * t)
             g = int(RGB_WAVE_HIGHLIGHT[1] + (RGB_WAVE_ACCENT[1] - RGB_WAVE_HIGHLIGHT[1]) * t)
             b = int(RGB_WAVE_HIGHLIGHT[2] + (RGB_WAVE_ACCENT[2] - RGB_WAVE_HIGHLIGHT[2]) * t)
-            d.line([(vx_start + int(xs[i]), int(y_top[i])), (vx_start + int(xs[i + 1]), int(y_top[i + 1]))],
-                   fill=(r, g, b, 255), width=max(1, int(2.6 * scale)))
+            d.line(
+                [(vx_start + int(xs[i]), int(y_top[i])), (vx_start + int(xs[i + 1]), int(y_top[i + 1]))],
+                fill=(r, g, b, 255),
+                width=max(1, int(2.5 * scale)),
+            )
 
-    else:
-        # Waveform (Audio-style) (Reference Image 3)
+    else:  # waveform (Audio-style)
         xs = np.linspace(0, vw, int(vw))
         env = (0.5 * (1.0 - np.cos(2.0 * np.pi * xs / max(1, vw)))) ** 1.3
-        energy = (0.25 + 0.75 * rms) if state == "listening" else (0.42 + 0.16 * math.sin(frame * 0.14))
-        max_amp = (sh - 2 * pad) * 0.44
-        k = 2.0 * np.pi / max(1, vw) * 2.8
+        if state == "listening":
+            energy = 0.24 + 0.76 * rms
+        elif state in ("transcribing", "loading", "waking"):
+            energy = 0.42 + 0.16 * math.sin(phase * 4.2)
+        elif state == "done":
+            energy = 0.22
+        else:
+            energy = 0.34 + 0.10 * math.sin(phase * 2.4)
 
-        # 1. Backing translucent fill & shadow wave
-        w_fill = np.sin(xs * k + frame * 0.14) * np.cos(xs * k * 0.5 - frame * 0.08)
+        k = 2.0 * np.pi / max(1, vw) * 2.9
+        w_fill = np.sin(xs * k + phase * 4.0) * np.cos(xs * k * 0.5 - phase * 2.3)
         y_fill = cy + w_fill * max_amp * energy * env
         pts_fill = [(vx_start + int(x), int(y)) for x, y in zip(xs, y_fill)]
         pts_fill += [(vx_start + int(x), int(cy - (y - cy) * 0.65)) for x, y in reversed(list(zip(xs, y_fill)))]
         if len(pts_fill) > 2:
             d.polygon(pts_fill, fill=(*RGB_BORDER_GLOW, 85))
 
-        # 2. Secondary soft lavender harmonic wave
-        w_acc = np.sin(xs * k * 1.35 + frame * 0.2 + 1.2) * env
+        w_acc = np.sin(xs * k * 1.32 + phase * 5.8 + 1.2) * env
         y_acc = cy + w_acc * max_amp * energy * 0.75
         pts_acc = [(vx_start + int(x), int(y)) for x, y in zip(xs, y_acc)]
         for i in range(len(pts_acc) - 1):
-            d.line([pts_acc[i], pts_acc[i + 1]], fill=(*RGB_WAVE_ACCENT, 220), width=max(1, int(2.0 * scale)))
+            d.line([pts_acc[i], pts_acc[i + 1]], fill=(*RGB_WAVE_ACCENT, 215), width=max(1, int(1.9 * scale)))
 
-        # 3. Primary luminous neon blue wave
-        w_main = np.sin(xs * k - frame * 0.16) * env
+        w_main = np.sin(xs * k - phase * 4.6) * env
         y_main = cy + w_main * max_amp * energy * 1.05
         pts_main = [(vx_start + int(x), int(y)) for x, y in zip(xs, y_main)]
         for i in range(len(pts_main) - 1):
@@ -467,16 +391,75 @@ def render_overlay_pill_image(w: int, h: int, style: str, state: str, frame: int
             r = int(RGB_WAVE_HIGHLIGHT[0] + (RGB_WAVE_ACCENT[0] - RGB_WAVE_HIGHLIGHT[0]) * t)
             g = int(RGB_WAVE_HIGHLIGHT[1] + (RGB_WAVE_ACCENT[1] - RGB_WAVE_HIGHLIGHT[1]) * t)
             b = int(RGB_WAVE_HIGHLIGHT[2] + (RGB_WAVE_ACCENT[2] - RGB_WAVE_HIGHLIGHT[2]) * t)
-            d.line([pts_main[i], pts_main[i + 1]], fill=(r, g, b, 255), width=max(1, int(3.0 * scale)))
+            d.line([pts_main[i], pts_main[i + 1]], fill=(r, g, b, 255), width=max(1, int(2.8 * scale)))
+
+
+def render_hero_visualizer_image(w: int, h: int, style: str, state: str, phase: float, rms: float) -> Image.Image:
+    """Render anti-aliased visualizer for the main window hero container."""
+    scale = 2
+    sw, sh = int(w * scale), int(h * scale)
+    img = Image.new("RGBA", (sw, sh), (*RGB_HERO_BOX, 255))
+    d = ImageDraw.Draw(img)
+    pad = int(10 * scale)
+    vw = sw - 2 * pad
+    _draw_visualizer(
+        d,
+        vx_start=pad,
+        cy=sh // 2,
+        vw=vw,
+        max_amp=(sh - 2 * pad) * 0.52,
+        scale=scale,
+        style=style,
+        state=state,
+        phase=phase,
+        rms=rms,
+        num_bars=13,
+    )
+    return img.resize((w, h), Image.Resampling.LANCZOS)
+
+
+def render_overlay_pill_image(w: int, h: int, style: str, state: str, phase: float, rms: float, text: str) -> Image.Image:
+    """Render high-end translucent glass pill with neon gradient glow and crisp typography."""
+    scale = 2
+    sw, sh = int(w * scale), int(h * scale)
+    pad = int(10 * scale)
+
+    base = _get_overlay_base(w, h, scale)
+    img = base.copy()
+    d = ImageDraw.Draw(img)
+    cy = sh // 2
+
+    # Visualizer Region
+    vx_start = pad + int(18 * scale)
+    vx_end = pad + int(110 * scale)
+    vw = vx_end - vx_start
+    _draw_visualizer(
+        d,
+        vx_start=vx_start,
+        cy=cy,
+        vw=vw,
+        max_amp=(sh - 2 * pad) * 0.43,
+        scale=scale,
+        style=style,
+        state=state,
+        phase=phase,
+        rms=rms,
+        num_bars=9,
+    )
 
     # Divider: Vertical hairline in Dark Purple (#332B5D)
-    div_x = vx_end + int(14 * scale)
-    div_h = int(14 * scale)
-    d.line((div_x, cy - div_h, div_x, cy + div_h), fill=(*RGB_WAVE_SHADOW, 230), width=max(1, int(1.5 * scale)))
+    div_x = vx_end + int(13 * scale)
+    div_h = int(12 * scale)
+    d.line((div_x, cy - div_h, div_x, cy + div_h), fill=(*RGB_WAVE_SHADOW, 220), width=max(1, int(1.4 * scale)))
 
-    # Typography: Cool White (#EAEAF0) Segoe UI
-    font = get_system_font(int(13.5 * scale), bold=False)
-    tx = div_x + int(16 * scale)
+    # State indicator dot + Typography
+    tx = div_x + int(14 * scale)
+    if state == "done":
+        dot_r = int(3.5 * scale)
+        d.ellipse((tx, cy - dot_r, tx + dot_r * 2, cy + dot_r), fill=(16, 185, 129, 255))
+        tx += dot_r * 2 + int(8 * scale)
+
+    font = get_system_font(int(13.0 * scale), bold=False)
     bbox = font.getbbox(text)
     th = bbox[3] - bbox[1]
     d.text((tx, cy - th // 2 - int(2 * scale)), text, font=font, fill=(*RGB_TEXT_MAIN, 255))
@@ -485,62 +468,163 @@ def render_overlay_pill_image(w: int, h: int, style: str, state: str, frame: int
 
 
 # ============================================================================
-# Floating Overlay Window (High-DPI Translucent Indicator Pill)
+# Floating Overlay Window (Per-Pixel Alpha Layered Indicator Pill)
 # ============================================================================
 KEY_COLOR = "#010204"
 
 
-class FloatingOverlay:
-    """Floating rounded status pill with transparent background and smooth animations."""
+class _POINT(ctypes.Structure):
+    _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
 
-    def __init__(self, root, width: int = 420, height: int = 70):
+
+class _SIZE(ctypes.Structure):
+    _fields_ = [("cx", wintypes.LONG), ("cy", wintypes.LONG)]
+
+
+class _BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [
+        ("BlendOp", ctypes.c_byte),
+        ("BlendFlags", ctypes.c_byte),
+        ("SourceConstantAlpha", ctypes.c_byte),
+        ("AlphaFormat", ctypes.c_byte),
+    ]
+
+
+class _BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD),
+        ("biWidth", wintypes.LONG),
+        ("biHeight", wintypes.LONG),
+        ("biPlanes", wintypes.WORD),
+        ("biBitCount", wintypes.WORD),
+        ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD),
+        ("biXPelsPerMeter", wintypes.LONG),
+        ("biYPelsPerMeter", wintypes.LONG),
+        ("biClrUsed", wintypes.DWORD),
+        ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+def _init_win32_layered_api():
+    """Configure 64-bit safe ctypes signatures for UpdateLayeredWindow and GDI."""
+    if os.name != "nt":
+        return
+    u32 = ctypes.windll.user32
+    g32 = ctypes.windll.gdi32
+    u32.GetAncestor.restype = wintypes.HWND
+    u32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    u32.GetDC.restype = wintypes.HDC
+    u32.GetDC.argtypes = [wintypes.HWND]
+    u32.ReleaseDC.restype = ctypes.c_int
+    u32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    u32.SetWindowPos.restype = wintypes.BOOL
+    u32.SetWindowPos.argtypes = [
+        wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, wintypes.UINT,
+    ]
+    g32.CreateCompatibleDC.restype = wintypes.HDC
+    g32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    g32.DeleteDC.restype = wintypes.BOOL
+    g32.DeleteDC.argtypes = [wintypes.HDC]
+    g32.CreateDIBSection.restype = wintypes.HBITMAP
+    g32.CreateDIBSection.argtypes = [
+        wintypes.HDC, ctypes.c_void_p, wintypes.UINT,
+        ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.DWORD,
+    ]
+    g32.SelectObject.restype = wintypes.HGDIOBJ
+    g32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    g32.DeleteObject.restype = wintypes.BOOL
+    g32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    u32.UpdateLayeredWindow.restype = wintypes.BOOL
+    u32.UpdateLayeredWindow.argtypes = [
+        wintypes.HWND, wintypes.HDC, ctypes.POINTER(_POINT), ctypes.POINTER(_SIZE),
+        wintypes.HDC, ctypes.POINTER(_POINT), wintypes.COLORREF,
+        ctypes.POINTER(_BLENDFUNCTION), wintypes.DWORD,
+    ]
+
+
+_init_win32_layered_api()
+
+
+class FloatingOverlay:
+    """Floating rounded status pill with true per-pixel alpha and smooth fade/slide animations."""
+
+    def __init__(self, root, width: int = 400, height: int = 66):
         self.root = root
         self.width = width
         self.height = height
         self.visible = False
+        self.fading_out = False
+        self.opacity = 0.0
+        self.y_offset = 10.0
         self.x = 0
         self.y = 0
+        self._last_args: tuple[str, str, str, float, float] | None = None
+        self._use_layered = False
 
         self.top = tk.Toplevel(root)
         self.top.overrideredirect(True)
-        self.top.attributes("-topmost", True)
-        try:
-            self.top.wm_attributes("-toolwindow", True)
-        except Exception:
-            pass
         self.top.configure(bg=KEY_COLOR)
-        try:
-            self.top.wm_attributes("-transparentcolor", KEY_COLOR)
-        except Exception:
-            pass
 
-        self.canvas = tk.Canvas(
-            self.top,
-            width=self.width,
-            height=self.height,
-            bg=KEY_COLOR,
-            bd=0,
-            highlightthickness=0,
-            relief="flat",
-        )
-        self.canvas.pack(fill="both", expand=True)
+        self.canvas = None
         self.canvas_img_ref = None
         self.canvas_item = None
 
-        # Prevent floating overlay from stealing focus from active application
+        # Configure Win32 extended styles: no focus steal, click-through, topmost, and true per-pixel alpha
+        self.root_hwnd = None
+        self._use_layered = False
+        self._init_layered_window()
+        if not self._use_layered:
+            try:
+                self.top.attributes("-topmost", True)
+                self.top.wm_attributes("-toolwindow", True)
+                self.top.wm_attributes("-transparentcolor", KEY_COLOR)
+            except Exception:
+                pass
+            self.canvas = tk.Canvas(
+                self.top,
+                width=self.width,
+                height=self.height,
+                bg=KEY_COLOR,
+                bd=0,
+                highlightthickness=0,
+                relief="flat",
+            )
+            self.canvas.pack(fill="both", expand=True)
+            self.top.withdraw()
+
+    def _init_layered_window(self):
+        if os.name != "nt":
+            return
         try:
             self.top.update_idletasks()
             user32 = ctypes.windll.user32
             child_hwnd = self.top.winfo_id()
-            self.root_hwnd = user32.GetAncestor(child_hwnd, 2)
+            self.root_hwnd = user32.GetAncestor(child_hwnd, 2) or child_hwnd
             GWL_EXSTYLE = -20
             WS_EX_NOACTIVATE = 0x08000000
+            WS_EX_LAYERED = 0x00080000
+            WS_EX_TRANSPARENT = 0x00000020
+            WS_EX_TOOLWINDOW = 0x00000080
             style = user32.GetWindowLongW(self.root_hwnd, GWL_EXSTYLE)
-            user32.SetWindowLongW(self.root_hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE)
+            new_style = style | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW
+            user32.SetWindowLongW(self.root_hwnd, GWL_EXSTYLE, new_style)
+            self.top.deiconify()
+            # Commit UpdateLayeredWindow mode with an invisible 0-alpha frame, then hide via SW_HIDE
+            self.opacity = 0.0
+            blank = Image.new("RGBA", (self.width, self.height), (0, 0, 0, 0))
+            ok = self._blit_layered(blank)
+            user32.ShowWindow(self.root_hwnd, 0)  # SW_HIDE
+            if ok:
+                user32.SetWindowPos(self.root_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+                self._use_layered = True
+            else:
+                self.root_hwnd = None
+                self._use_layered = False
         except Exception:
             self.root_hwnd = None
-
-        self.top.withdraw()
+            self._use_layered = False
 
     def update_position(self):
         try:
@@ -551,34 +635,127 @@ class FloatingOverlay:
             if ctypes.windll.user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rc), 0):
                 sw = rc.right - rc.left
                 self.x = rc.left + (sw - self.width) // 2
-                self.y = rc.bottom - self.height - 48
-            else:
-                sw = self.top.winfo_screenwidth()
-                sh = self.top.winfo_screenheight()
-                self.x = (sw - self.width) // 2
-                self.y = sh - self.height - 75
+                self.y = rc.bottom - self.height - 46
+                return
         except Exception:
-            sw = self.top.winfo_screenwidth()
-            sh = self.top.winfo_screenheight()
-            self.x = (sw - self.width) // 2
-            self.y = sh - self.height - 75
+            pass
+        sw = self.top.winfo_screenwidth()
+        sh = self.top.winfo_screenheight()
+        self.x = (sw - self.width) // 2
+        self.y = sh - self.height - 72
 
     def is_visible(self) -> bool:
         return self.visible
 
-    def show(self, text: str, state: str, style: str, frame: int, rms: float):
+    def show(self, text: str, state: str, style: str, phase: float, rms: float):
+        was_hidden = not self.visible or self.fading_out
         self.visible = True
-        self.update_position()
-        self.top.geometry(f"{self.width}x{self.height}+{self.x}+{self.y}")
-        self.update_frame(text, state, style, frame, rms)
-        self.top.deiconify()
-        self.top.lift()
-        self.top.attributes("-topmost", True)
+        self.fading_out = False
+        if was_hidden:
+            self.opacity = 0.08 if self._use_layered else 1.0
+            self.y_offset = 10.0 if self._use_layered else 0.0
+            self.update_position()
+            if self._use_layered and self.root_hwnd:
+                self.update_frame(text, state, style, phase, rms)
+                ctypes.windll.user32.ShowWindow(self.root_hwnd, 8)  # SW_SHOWNA
+                ctypes.windll.user32.SetWindowPos(
+                    self.root_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010
+                )
+                return
+            self.top.geometry(f"{self.width}x{self.height}+{self.x}+{int(self.y + self.y_offset)}")
+            self.top.deiconify()
+            self.top.lift()
+            self.top.attributes("-topmost", True)
+        self.update_frame(text, state, style, phase, rms)
 
-    def update_frame(self, text: str, state: str, style: str, frame: int, rms: float):
+    def _blit_layered(self, pill: Image.Image):
+        """Composite RGBA PIL image onto the layered window with per-pixel alpha."""
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+
+        rgba = np.asarray(pill, dtype=np.uint16)
+        alpha = rgba[..., 3:4]
+        bgr = (rgba[..., [2, 1, 0]] * alpha + 127) // 255
+        bgra = np.concatenate((bgr, alpha), axis=-1).astype(np.uint8)
+        bgra = np.ascontiguousarray(bgra)
+
+        bmi = _BITMAPINFOHEADER()
+        bmi.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+        bmi.biWidth = self.width
+        bmi.biHeight = -self.height  # top-down DIB
+        bmi.biPlanes = 1
+        bmi.biBitCount = 32
+        bmi.biCompression = 0  # BI_RGB
+
+        hdc_screen = user32.GetDC(None)
+        hdc_mem = gdi32.CreateCompatibleDC(hdc_screen)
+        bits_ptr = ctypes.c_void_p()
+        hbitmap = gdi32.CreateDIBSection(hdc_screen, ctypes.byref(bmi), 0, ctypes.byref(bits_ptr), None, 0)
+        if not hbitmap:
+            gdi32.DeleteDC(hdc_mem)
+            user32.ReleaseDC(None, hdc_screen)
+            return False
+
+        ctypes.memmove(bits_ptr, bgra.ctypes.data, bgra.nbytes)
+        old_bmp = gdi32.SelectObject(hdc_mem, hbitmap)
+
+        pt_dst = _POINT(self.x, int(self.y + round(self.y_offset)))
+        sz = _SIZE(self.width, self.height)
+        pt_src = _POINT(0, 0)
+        alpha_byte = max(0, min(255, int(round(self.opacity * 255))))
+        blend = _BLENDFUNCTION(0, 0, alpha_byte, 1)  # AC_SRC_OVER, AC_SRC_ALPHA
+
+        ok = bool(
+            user32.UpdateLayeredWindow(
+                self.root_hwnd,
+                hdc_screen,
+                ctypes.byref(pt_dst),
+                ctypes.byref(sz),
+                hdc_mem,
+                ctypes.byref(pt_src),
+                0,
+                ctypes.byref(blend),
+                2,  # ULW_ALPHA
+            )
+        )
+
+        gdi32.SelectObject(hdc_mem, old_bmp)
+        gdi32.DeleteObject(hbitmap)
+        gdi32.DeleteDC(hdc_mem)
+        user32.ReleaseDC(None, hdc_screen)
+        return ok
+
+    def update_frame(self, text: str, state: str, style: str, phase: float, rms: float):
         if not self.visible:
             return
-        pill = render_overlay_pill_image(self.width, self.height, style, state, frame, rms, text)
+
+        if self.fading_out:
+            self.opacity = max(0.0, self.opacity - 0.14)
+            self.y_offset = min(10.0, self.y_offset + 1.4)
+            if self.opacity <= 0.01:
+                self.visible = False
+                self.fading_out = False
+                try:
+                    if self._use_layered and self.root_hwnd:
+                        ctypes.windll.user32.ShowWindow(self.root_hwnd, 0)  # SW_HIDE
+                    else:
+                        self.top.withdraw()
+                except Exception:
+                    pass
+                return
+        else:
+            self.opacity = min(1.0, self.opacity + 0.16)
+            self.y_offset = max(0.0, self.y_offset * 0.72)
+
+        self._last_args = (text, state, style, phase, rms)
+        pill = render_overlay_pill_image(self.width, self.height, style, state, phase, rms, text)
+
+        if self._use_layered and self.root_hwnd:
+            if self._blit_layered(pill):
+                return
+
+        if self.canvas is None:
+            return
         bg = Image.new("RGB", (self.width, self.height), (1, 2, 4))
         bg.paste(pill, (0, 0), pill)
         photo = ImageTk.PhotoImage(bg)
@@ -590,11 +767,17 @@ class FloatingOverlay:
             self.canvas.itemconfig(self.canvas_item, image=photo)
 
     def hide(self):
-        if not self.visible:
+        if not self.visible or self.fading_out:
+            return
+        if self._use_layered and self.root_hwnd and self._last_args is not None:
+            self.fading_out = True
             return
         self.visible = False
         try:
-            self.top.withdraw()
+            if self._use_layered and self.root_hwnd:
+                ctypes.windll.user32.ShowWindow(self.root_hwnd, 0)  # SW_HIDE
+            else:
+                self.top.withdraw()
         except Exception:
             pass
 
@@ -612,8 +795,8 @@ class RorishperFlow:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("520x790")
-        self.root.minsize(480, 740)
+        self.root.geometry("510x750")
+        self.root.minsize(470, 700)
         self.root.configure(fg_color=COLOR_MAIN_BG)
         self.settings = load_settings()
         self.hotkey = set(self.settings["hotkey"])
@@ -639,7 +822,11 @@ class RorishperFlow:
         self.last_activity = time.monotonic()
         self.runtime_state = "loading"
         self.anim_frame = 0
+        self._anim_t0 = time.monotonic()
         self.latest_rms = 0.0
+        self.smooth_rms = 0.0
+        self._overlay_hide_job = None
+        self.last_transcript = ""
         self.selected_model = self.settings["model"]
         self.model_var = ctk.StringVar(value=self.settings["model"])
         self.animation_style_var = ctk.StringVar(value=self.settings.get("animation_style", "Waveform (Audio-style)"))
@@ -698,17 +885,30 @@ class RorishperFlow:
                 time.sleep(0.05)
 
     def _init_overlay(self):
-        """Initialize high-end translucent glass pill overlay."""
-        self.floating_overlay = FloatingOverlay(self.root, width=420, height=70)
+        """Initialize per-pixel alpha translucent glass pill overlay."""
+        self.floating_overlay = FloatingOverlay(self.root, width=400, height=66)
+
+    def _cancel_overlay_hide(self):
+        if self._overlay_hide_job is not None:
+            try:
+                self.root.after_cancel(self._overlay_hide_job)
+            except Exception:
+                pass
+            self._overlay_hide_job = None
+
+    def _schedule_overlay_hide(self, delay_ms: int):
+        self._cancel_overlay_hide()
+        self._overlay_hide_job = self.root.after(delay_ms, self._hide_overlay)
 
     def preview_indicator_pill(self):
         """Display the floating indicator pill for 3.5 seconds to preview it."""
         self._show_overlay("Listening — release to finish", mode="listening")
-        self.root.after(3500, self._hide_overlay)
+        self._schedule_overlay_hide(3500)
 
     def _show_overlay(self, text, mode="listening"):
         if not self.overlay_var.get():
             return
+        self._cancel_overlay_hide()
         self.overlay_mode = mode
         self.overlay_text = text
         if hasattr(self, "floating_overlay"):
@@ -716,11 +916,12 @@ class RorishperFlow:
                 text=text,
                 state=mode,
                 style=self.get_animation_style_key(),
-                frame=self.anim_frame,
-                rms=self.latest_rms,
+                phase=time.monotonic() - self._anim_t0,
+                rms=self.smooth_rms,
             )
 
     def _hide_overlay(self):
+        self._cancel_overlay_hide()
         if hasattr(self, "floating_overlay"):
             self.floating_overlay.hide()
 
@@ -892,8 +1093,8 @@ class RorishperFlow:
         self.shortcut_pill = ctk.CTkButton(
             self.hero,
             text=self.shortcut_text(),
-            height=32,
-            width=132,
+            height=34,
+            width=148,
             corner_radius=10,
             fg_color=COLOR_BUTTON_BG,
             hover_color=COLOR_BUTTON_HOVER,
@@ -902,28 +1103,22 @@ class RorishperFlow:
             text_color=COLOR_WAVE_ACCENT,
             font=ctk.CTkFont(size=12, weight="bold"),
             command=self.capture_hotkey,
+            cursor="hand2",
         )
-        self.shortcut_pill.grid(row=3, column=0, pady=(8, 17))
+        self.shortcut_pill.grid(row=3, column=0, pady=(10, 4))
 
-        self.change_shortcut_button = ctk.CTkButton(
+        self.label(
             self.hero,
-            text="Change shortcut",
-            height=28,
-            width=132,
-            corner_radius=8,
-            fg_color="transparent",
-            hover_color=COLOR_BUTTON_BG,
-            text_color=COLOR_WAVE_ACCENT,
-            font=ctk.CTkFont(size=11, weight="bold"),
-            command=self.capture_hotkey,
-        )
-        self.change_shortcut_button.grid(row=4, column=0, pady=(0, 12))
+            "Click pill to change shortcut",
+            font=ctk.CTkFont(size=10),
+            text_color=COLOR_TEXT_MUTED,
+        ).grid(row=4, column=0, pady=(0, 14))
 
         # --------------------------------------------------------------------
         # 3. Status Row
         # --------------------------------------------------------------------
         status_row = ctk.CTkFrame(self.main_scroll, fg_color="transparent")
-        status_row.grid(row=3, column=0, sticky="ew", padx=26, pady=(12, 5))
+        status_row.grid(row=3, column=0, sticky="ew", padx=26, pady=(10, 4))
 
         self.status_dot = tk.Canvas(status_row, width=15, height=15, bg=COLOR_MAIN_BG, bd=0, highlightthickness=0)
         self.status_dot.pack(side="left", padx=(0, 8))
@@ -937,18 +1132,53 @@ class RorishperFlow:
         # --------------------------------------------------------------------
         # 4. Transcript Box
         # --------------------------------------------------------------------
-        self.transcript = ctk.CTkTextbox(
+        transcript_card = ctk.CTkFrame(
             self.main_scroll,
-            height=120,
-            corner_radius=16,
             fg_color=COLOR_COMP_BG,
+            corner_radius=16,
             border_width=1,
             border_color=COLOR_WAVE_SHADOW,
+        )
+        transcript_card.grid(row=4, column=0, sticky="ew", padx=22, pady=(4, 6))
+        transcript_card.grid_columnconfigure(0, weight=1)
+
+        transcript_hdr = ctk.CTkFrame(transcript_card, fg_color="transparent")
+        transcript_hdr.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 2))
+        self.label(
+            transcript_hdr,
+            "LATEST TRANSCRIPT",
+            font=ctk.CTkFont(size=10, weight="bold"),
+            text_color=COLOR_TEXT_MUTED,
+        ).pack(side="left")
+
+        self.copy_button = ctk.CTkButton(
+            transcript_hdr,
+            text="Copy",
+            width=56,
+            height=22,
+            corner_radius=6,
+            fg_color=COLOR_BUTTON_BG,
+            hover_color=COLOR_BUTTON_HOVER,
+            border_width=1,
+            border_color=COLOR_WAVE_SHADOW,
+            text_color=COLOR_TEXT_MUTED,
+            font=ctk.CTkFont(size=10, weight="bold"),
+            command=self.copy_transcript,
+            cursor="hand2",
+        )
+        self.copy_button.pack(side="right")
+
+        self.transcript = ctk.CTkTextbox(
+            transcript_card,
+            height=96,
+            corner_radius=10,
+            fg_color=COLOR_HERO_BOX,
+            border_width=0,
             text_color=COLOR_TEXT_MAIN,
             font=ctk.CTkFont(size=13),
             wrap="word",
         )
-        self.transcript.grid(row=4, column=0, sticky="ew", padx=22, pady=(6, 4))
+        self.transcript.grid(row=1, column=0, sticky="ew", padx=12, pady=(4, 12))
         self.transcript.insert("1.0", "Your transcription will appear here…")
         self.transcript.configure(state="disabled")
 
@@ -1113,13 +1343,13 @@ class RorishperFlow:
         # 6. Footer & Credits Row
         # --------------------------------------------------------------------
         footer = ctk.CTkFrame(self.main_scroll, fg_color="transparent")
-        footer.grid(row=6, column=0, sticky="ew", padx=26, pady=(4, 10))
+        footer.grid(row=6, column=0, sticky="ew", padx=26, pady=(6, 16))
 
         gpu_mark = tk.Canvas(footer, width=20, height=20, bg=COLOR_MAIN_BG, bd=0, highlightthickness=0)
         gpu_mark.pack(side="left", padx=(0, 7))
         self._draw_gpu_icon(gpu_mark)
 
-        self.label(footer, "NVIDIA GPU · releases memory after 5 min idle", text_color=COLOR_TEXT_MUTED, font=ctk.CTkFont(size=11)).pack(
+        self.label(footer, "NVIDIA CUDA · Created by Rohan Das", text_color=COLOR_TEXT_MUTED, font=ctk.CTkFont(size=11)).pack(
             side="left"
         )
 
@@ -1136,32 +1366,30 @@ class RorishperFlow:
             text_color=COLOR_TEXT_MAIN,
             font=ctk.CTkFont(size=11),
             command=self.reload_model,
+            cursor="hand2",
         )
         self.reload_button.pack(side="right")
 
-        credits_row = ctk.CTkFrame(self.main_scroll, fg_color="transparent")
-        credits_row.grid(row=7, column=0, sticky="ew", padx=26, pady=(0, 20))
-
-        ctk.CTkButton(
-            credits_row,
-            text="Created by Rohan Das · https://rohandas.is-a.dev/",
-            height=24,
-            corner_radius=6,
-            fg_color="transparent",
-            hover_color=COLOR_BUTTON_BG,
-            text_color=COLOR_TEXT_MUTED,
-            font=ctk.CTkFont(size=11),
-            command=lambda: webbrowser.open("https://rohandas.is-a.dev/"),
-            cursor="hand2",
-        ).pack(side="left")
+    def copy_transcript(self):
+        """Copy the latest transcribed text to clipboard."""
+        if not self.last_transcript:
+            return
+        try:
+            import pyperclip
+            pyperclip.copy(self.last_transcript)
+            self.copy_button.configure(text="Copied", text_color="#10B981")
+            self.root.after(1200, lambda: self.copy_button.configure(text="Copy", text_color=COLOR_TEXT_MUTED))
+        except Exception:
+            pass
 
     def _update_hero_visualizer(self):
         """Update hero visualizer on wave_canvas."""
         if not hasattr(self, "wave_canvas") or not self.wave_canvas.winfo_exists():
             return
         style_key = self.get_animation_style_key()
+        phase = time.monotonic() - self._anim_t0
         img = render_hero_visualizer_image(
-            238, 48, style_key, self.runtime_state, self.anim_frame, self.latest_rms
+            238, 48, style_key, self.runtime_state, phase, self.smooth_rms
         )
         photo = ImageTk.PhotoImage(img)
         self.wave_canvas_img_ref = photo
@@ -1176,8 +1404,8 @@ class RorishperFlow:
                 self.overlay_text,
                 self.overlay_mode,
                 self.get_animation_style_key(),
-                self.anim_frame,
-                self.latest_rms,
+                time.monotonic() - self._anim_t0,
+                self.smooth_rms,
             )
 
     def make_icon_image(self, state, frame=0, size=64):
@@ -1416,17 +1644,28 @@ class RorishperFlow:
         self.root.after(180, self.animate_tray)
 
     def animate_waveforms(self):
-        self.anim_frame = (self.anim_frame + 1) % 360
-        self._update_hero_visualizer()
-        if hasattr(self, "floating_overlay") and self.floating_overlay.is_visible():
+        self.anim_frame += 1
+        target_rms = self.latest_rms if self.recording else 0.0
+        alpha = 0.28 if target_rms > self.smooth_rms else 0.14
+        self.smooth_rms += (target_rms - self.smooth_rms) * alpha
+
+        phase = time.monotonic() - self._anim_t0
+        hero_visible = bool(self.root.winfo_viewable())
+        overlay_visible = hasattr(self, "floating_overlay") and self.floating_overlay.is_visible()
+
+        if hero_visible:
+            self._update_hero_visualizer()
+        if overlay_visible:
             self.floating_overlay.update_frame(
                 self.overlay_text,
                 self.overlay_mode,
                 self.get_animation_style_key(),
-                self.anim_frame,
-                self.latest_rms,
+                phase,
+                self.smooth_rms,
             )
-        self.root.after(33, self.animate_waveforms)
+
+        delay = 16 if (hero_visible or overlay_visible) else 150
+        self.root.after(delay, self.animate_waveforms)
 
     def _tray_show(self, icon=None, item=None):
         self.root.after(0, self.show_window)
@@ -1501,7 +1740,6 @@ class RorishperFlow:
         self.set_status("Press the shortcut keys together, then release · Esc cancels", COLOR_WAVE_HIGHLIGHT)
         self.shortcut_pill.configure(text="Listening…")
         self.shortcut_pill.configure(state="disabled")
-        self.change_shortcut_button.configure(state="disabled")
 
     def on_key_down(self, key):
         token = self.token(key)
@@ -1766,7 +2004,7 @@ class RorishperFlow:
                     self.set_status("Ready · NVIDIA GPU active", "#10B981")
                     if hasattr(self, "floating_overlay") and self.floating_overlay.is_visible():
                         self._show_overlay("Ready · GPU active", mode="done")
-                        self.root.after(1400, self._hide_overlay)
+                        self._schedule_overlay_hide(1400)
                 self.reload_button.configure(state="normal")
             elif kind == "overlay_status":
                 text, mode = payload
@@ -1777,18 +2015,17 @@ class RorishperFlow:
                 self.hotkey = payload
                 self.shortcut_pill.configure(text=self.shortcut_text())
                 self.shortcut_pill.configure(state="normal")
-                self.change_shortcut_button.configure(state="normal")
                 self.save_settings()
                 self.set_status("Shortcut updated", "#10B981")
             elif kind == "hotkey_cancelled":
                 self.shortcut_pill.configure(text=self.shortcut_text())
                 self.shortcut_pill.configure(state="normal")
-                self.change_shortcut_button.configure(state="normal")
                 self.set_status("Shortcut change cancelled", COLOR_TEXT_MUTED)
             elif kind == "result":
                 result, detected, device = payload
                 self.last_activity = time.monotonic()
                 if result:
+                    self.last_transcript = result
                     self.transcript.configure(state="normal")
                     self.transcript.delete("1.0", "end")
                     self.transcript.insert("1.0", result)
@@ -1801,7 +2038,7 @@ class RorishperFlow:
                         self.set_status(f"{detected} detected · {dev_name} · Ready", "#10B981")
                         self.set_runtime_state("ready")
                         self._show_overlay("Done", mode="done")
-                        self.root.after(650, self._hide_overlay)
+                        self._schedule_overlay_hide(650)
                     if self.paste_var.get():
                         self.root.after(120, self.paste_text, result)
                 else:

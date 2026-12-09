@@ -1,23 +1,23 @@
 @echo off
 cd /d "%~dp0"
 
-REM Check for updates from GitHub if running in a Git clone
-where git >nul 2>nul
-if %errorlevel% equ 0 (
-    if exist ".git" (
-        echo [Rorishper] Checking for updates from GitHub...
-        git fetch --quiet origin main >nul 2>nul
-        git pull --quiet --ff-only origin main >nul 2>nul
+REM Fast silent launch if virtual environment is already set up.
+REM Updates are checked silently in the background by the app itself.
+if exist ".venv\Scripts\pythonw.exe" (
+    if exist "launch.vbs" (
+        start "" wscript.exe //nologo "%~dp0launch.vbs"
+    ) else (
+        start "" ".venv\Scripts\pythonw.exe" app.py
     )
+    exit /b 0
 )
 
-if not exist ".venv\Scripts\python.exe" (
-    py -3 -m venv .venv
-    if errorlevel 1 (
-        echo Could not create the Python environment. Make sure Python 3 is installed.
-        pause
-        exit /b 1
-    )
+REM First-time setup: create virtual environment and install dependencies
+py -3 -m venv .venv
+if errorlevel 1 (
+    echo Could not create the Python environment. Make sure Python 3 is installed.
+    pause
+    exit /b 1
 )
 
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
@@ -34,4 +34,8 @@ if errorlevel 1 (
     exit /b 1
 )
 
-start "" ".venv\Scripts\pythonw.exe" app.py
+if exist "launch.vbs" (
+    start "" wscript.exe //nologo "%~dp0launch.vbs"
+) else (
+    start "" ".venv\Scripts\pythonw.exe" app.py
+)
