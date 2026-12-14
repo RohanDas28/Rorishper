@@ -342,11 +342,13 @@ class FloatingOverlay(QWidget):
         radius: float,
         phase: float,
     ) -> None:
+        is_light = Palette.is_light()
         if self._translucent_ok:
             rms_boost = self._smooth_rms * 18.0 if self._state == "listening" else 0.0
-            for spread, alpha in ((5.0, 14), (3.0, 28), (1.2, 46)):
+            shadow_rgb = (18, 24, 42) if is_light else (6, 8, 14)
+            for spread, alpha in ((5.0, 10 if is_light else 14), (3.0, 18 if is_light else 28), (1.2, 28 if is_light else 46)):
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QColor(6, 8, 14, alpha))
+                painter.setBrush(QColor(*shadow_rgb, alpha))
                 painter.drawRoundedRect(
                     body_rect.adjusted(-spread, -spread + 1.5, spread, spread + 2.5),
                     radius + spread,
@@ -362,9 +364,9 @@ class FloatingOverlay(QWidget):
                     radius + 2.5,
                 )
 
-        fill_alpha = 240 if self._translucent_ok else 255
+        fill_alpha = 246 if self._translucent_ok else 255
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(16, 20, 30, fill_alpha))
+        painter.setBrush(QColor(255, 255, 255, fill_alpha) if is_light else QColor(16, 20, 30, fill_alpha))
         painter.drawRoundedRect(body_rect, radius, radius)
 
         # Animated subtle gradient border
@@ -452,7 +454,8 @@ class FloatingOverlay(QWidget):
 
         div_x = viz_left + viz_width + 13.0
         cy = body.center().y()
-        painter.setPen(QPen(QColor(46, 54, 82, 200), 1.1))
+        div_col = QColor(214, 220, 234, 220) if Palette.is_light() else QColor(46, 54, 82, 200)
+        painter.setPen(QPen(div_col, 1.1))
         painter.drawLine(QPointF(div_x, cy - 11.0), QPointF(div_x, cy + 11.0))
 
         dot_cx = div_x + 17.5
@@ -567,8 +570,9 @@ class FloatingOverlay(QWidget):
 
         # Recessed spectrum stage well
         well = QRectF(body.left() + 12.0, body.top() + 30.0, body.width() - 24.0, body.height() - 39.0)
-        painter.setPen(QPen(QColor("#1F263A"), 1.0))
-        painter.setBrush(QColor(11, 14, 22, 225))
+        is_light = Palette.is_light()
+        painter.setPen(QPen(QColor("#DCE1EE" if is_light else "#1F263A"), 1.0))
+        painter.setBrush(QColor(242, 244, 250, 240) if is_light else QColor(11, 14, 22, 225))
         painter.drawRoundedRect(well, 9.0, 9.0)
 
         paint_visualizer(

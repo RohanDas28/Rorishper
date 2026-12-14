@@ -15,7 +15,7 @@ from rorishper.ui.pages.history_page import HistoryPage
 from rorishper.ui.pages.home_page import HomePage
 from rorishper.ui.pages.settings_page import SettingsPage
 from rorishper.ui.sidebar import SidebarNav
-from rorishper.ui.styles.theme import load_app_icon
+from rorishper.ui.styles.theme import Palette, load_app_icon
 from rorishper.ui.widgets.animated_controls import UpdateBanner
 from rorishper.ui.widgets.animated_stack import AnimatedStackedWidget
 
@@ -43,8 +43,8 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(load_app_icon())
-        self.resize(900, 640)
-        self.setMinimumSize(760, 540)
+        self.resize(1040, 720)
+        self.setMinimumSize(880, 620)
 
         shell = QWidget()
         shell.setObjectName("MainShell")
@@ -115,7 +115,7 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         if not self._dwm_applied:
             self._dwm_applied = True
-            apply_dark_rounded_window(int(self.winId()))
+            apply_dark_rounded_window(int(self.winId()), dark=(not Palette.is_light()))
         self._sync_visualizer_rendering()
 
     def hideEvent(self, event) -> None:

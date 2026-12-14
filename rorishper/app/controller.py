@@ -10,18 +10,29 @@ from PySide6.QtWidgets import QApplication
 
 from rorishper import __version__
 from rorishper.app.state_manager import STATE_LABELS, RuntimeStateManager
+from rorishper.config.dictionary import DictionaryManager
 from rorishper.config.settings import SettingsManager
-from rorishper.constants import DEFAULT_HOTKEY, IDLE_UNLOAD_SECONDS
-from rorishper.platform.win32 import SingleInstanceGuard
+from rorishper.constants import DEFAULT_HOTKEY, IDLE_UNLOAD_SECONDS, LLM_MODELS
+from rorishper.platform.win32 import SingleInstanceGuard, apply_dark_rounded_window, get_foreground_app_info
 from rorishper.services.audio_service import AudioCaptureService
 from rorishper.services.hotkey_service import HotkeyService
+from rorishper.services.llm_backends import (
+    CloudOpenAICompatBackend,
+    LlamaCppServerBackend,
+    OllamaBackend,
+)
 from rorishper.services.paste_service import PasteService
+from rorishper.services.refinement_service import RefinementService, detect_app_profile
+from rorishper.services.resource_manager import ComputePolicy, ResourceManager
+from rorishper.services.runtime_downloader import RuntimeDownloader
 from rorishper.services.transcription_service import TranscriptionService
 from rorishper.services.tray_service import TrayService
 from rorishper.services.update_service import UpdateService
 from rorishper.ui.main_window import MainWindow
 from rorishper.ui.pages.history_page import TranscriptEntry
+from rorishper.ui.styles.theme import load_stylesheet, set_theme_mode
 from rorishper.ui.widgets.animated_controls import ConfirmDialog
+from rorishper.ui.widgets.dictionary_dialog import DictionaryDialog
 from rorishper.ui.widgets.floating_overlay import FloatingOverlay
 import updater
 
@@ -46,6 +57,7 @@ class AppController(QObject):
         self.app = app
         self._instance_guard = instance_guard
         self.settings = settings_manager or SettingsManager()
+        self._apply_theme_tokens(self.settings.theme_mode)
 
         self.state_mgr = RuntimeStateManager(self)
         self.audio = AudioCaptureService()
@@ -55,6 +67,30 @@ class AppController(QObject):
         )
         self.transcription.set_desired_model(self.settings.model)
         self.transcription.set_language(self.settings.language)
+
+        # Rorishper 2.0 services: Dictionary, Downloader, LLM Backends, ResourceManager, Refinement, LivePreview
+        self.dictionary = DictionaryManager()
+        self.runtime_downloader = RuntimeDownloader(parent=self)
+        self.llm_backends = {
+            "llama_cpp": LlamaCppServerBackend(self.settings, self.runtime_downloader),
+            "ollama": OllamaBackend(self.settings),
+            "cloud": CloudOpenAICompatBackend(self.settings),
+        }
+        self.resource_manager = ResourceManager(
+            settings=self.settings,
+            transcription=self.transcription,
+            parent=self,
+        )
+        self.refinement = RefinementService(
+            settings=self.settings,
+            dictionary=self.dictionary,
+            resource_manager=self.resource_manager,
+            backends=self.llm_backends,
+            parent=self,
+        )
+        self._active_policy: ComputePolicy | None = None
+        self._active_app_info: dict[str, str] = {}
+        self._pending_transcribe_meta: dict[str, object] = {}
 
         self.hotkey = HotkeyService(
             initial_hotkey=self.settings.hotkey,
@@ -131,8 +167,9 @@ class AppController(QObject):
             elif msg:
                 self.state_mgr.set_status(msg, "success")
 
-        # Initial model load & optional background update check
+        # Initial model load, automatic Smart Dictation setup, & optional background update check
         self.transcription.request_load(self.settings.model, force=True)
+        QTimer.singleShot(400, self._ensure_smart_assets_if_needed)
         if self.settings.auto_update:
             QTimer.singleShot(3500, lambda: self.update_service.check_updates_async(manual=False))
 
@@ -180,6 +217,14 @@ class AppController(QObject):
         hp.reload_model_requested.connect(self.reload_model)
         hp.preview_pill_requested.connect(self.preview_indicator_pill)
         hp.copy_transcript_requested.connect(self.copy_latest_transcript)
+        hp.operating_mode_changed.connect(self._on_operating_mode_changed)
+        hp.theme_toggle_requested.connect(self._toggle_theme_mode)
+
+        # Refinement & Downloader
+        self.refinement.refinement_ready.connect(self._on_refinement_ready)
+        self.refinement.refinement_status.connect(self.state_mgr.set_status)
+        self.runtime_downloader.progress.connect(self._on_llm_download_progress)
+        self.runtime_downloader.finished.connect(self._on_llm_download_finished)
 
         # History page
         self.window.history_page.copy_text_requested.connect(self.paste_service.copy_to_clipboard)
@@ -195,6 +240,7 @@ class AppController(QObject):
         sp.animation_style_changed.connect(self._on_animation_style_changed)
         sp.overlay_style_changed.connect(self._on_overlay_style_changed)
         sp.overlay_position_changed.connect(self._on_overlay_position_changed)
+        sp.theme_mode_changed.connect(self._on_theme_mode_changed)
         sp.overlay_toggled.connect(self._on_overlay_toggled)
         sp.preview_pill_requested.connect(self.preview_indicator_pill)
         sp.idle_unload_toggled.connect(self._on_idle_unload_toggled)
@@ -203,6 +249,28 @@ class AppController(QObject):
         sp.apply_update_requested.connect(self._on_apply_update_requested)
         sp.restart_app_requested.connect(self._on_restart_for_update)
         sp.rollback_requested.connect(self._on_rollback_requested)
+
+        # Settings page — Rorishper 2.0 AI, Resource, Battery & Dictionary
+        sp.operating_mode_changed.connect(self._on_operating_mode_changed)
+        sp.llm_backend_changed.connect(self._on_llm_backend_changed)
+        sp.llm_model_changed.connect(self._on_llm_model_changed)
+        sp.llm_download_requested.connect(self._on_llm_download_requested)
+        sp.llm_cancel_download_requested.connect(self.runtime_downloader.cancel)
+        sp.llm_remove_requested.connect(self._on_llm_remove_requested)
+        sp.llm_unload_policy_changed.connect(lambda v: self.settings.update(llm_unload_policy=v))
+        sp.gpu_vram_budget_changed.connect(lambda v: self.settings.update(gpu_vram_budget_mb=v))
+        sp.gpu_util_threshold_changed.connect(lambda v: self.settings.update(gpu_util_threshold_pct=v))
+        sp.max_cpu_threads_changed.connect(lambda v: self.settings.update(max_cpu_threads=v))
+        sp.allow_ai_on_battery_toggled.connect(lambda v: self.settings.update(allow_ai_on_battery=v))
+        sp.battery_threshold_changed.connect(lambda v: self.settings.update(battery_threshold_pct=v))
+        sp.disable_llm_on_battery_saver_toggled.connect(lambda v: self.settings.update(disable_llm_on_battery_saver=v))
+        sp.cpu_only_on_battery_toggled.connect(lambda v: self.settings.update(cpu_only_on_battery=v))
+        sp.context_awareness_toggled.connect(lambda v: self.settings.update(context_awareness_enabled=v))
+        sp.offline_only_toggled.connect(lambda v: self.settings.update(offline_only=v))
+        sp.open_dictionary_requested.connect(self._open_dictionary_dialog)
+        sp.recommended_performance_requested.connect(
+            lambda: self.state_mgr.set_status("Applied recommended performance and power settings", "success")
+        )
 
         # Update banner & update service
         self.window.update_banner_action.connect(self._on_banner_action)
@@ -222,6 +290,9 @@ class AppController(QObject):
         self.window.settings_page.shortcut_btn.set_hotkey(self.settings.hotkey)
         self.window.home_page.set_runtime_state(self.state_mgr.state)
         self.window.home_page.set_status_message(self.state_mgr.status_text, self.state_mgr.status_tone)
+        self.window.home_page.set_operating_mode(self.settings.operating_mode)
+        self.window.home_page.refresh_theme(self.settings.theme_mode)
+        self._refresh_llm_status()
         self._refresh_telemetry()
 
         ver = self._version_info.get("version", __version__)
@@ -290,14 +361,25 @@ class AppController(QObject):
         if self._shutting_down or self.audio.is_recording:
             return
         self._last_activity = time.monotonic()
+        self.resource_manager.clear_cancel()
+
+        mode = self.settings.operating_mode
+        wants_llm = mode == "smart"
+        self._active_app_info = get_foreground_app_info() if self.settings.context_awareness_enabled else {}
+        policy = self.resource_manager.prepare_for_whisper(wants_llm=wants_llm)
+        self._active_policy = policy
+
         is_waking = not self.transcription.is_ready()
         self._was_sleeping = is_waking
 
         if is_waking:
             self.transcription.request_load(self.settings.model, force=False, quiet_status=True)
 
+        self.audio.set_chunk_callback(None)
         ok, err = self.audio.start()
         if ok:
+            if wants_llm:
+                self.resource_manager.prewarm_llm_if_safe(policy, self.llm_backends)
             self._sig_recording_started.emit(is_waking)
         elif err:
             self._sig_mic_error.emit(err)
@@ -315,7 +397,13 @@ class AppController(QObject):
                 self.transcription.request_load(self.settings.model, force=False, quiet_status=True)
             self._sig_audio_too_short.emit(was_waking)
         else:
-            queued_ahead = self.transcription.enqueue_transcription(audio, self.settings.model)
+            initial_prompt, hotwords = self.dictionary.build_whisper_hints()
+            queued_ahead = self.transcription.enqueue_transcription(
+                audio,
+                self.settings.model,
+                initial_prompt=initial_prompt,
+                hotwords=hotwords,
+            )
             self._sig_recording_stopped.emit(len(audio), queued_ahead)
 
     def _handle_recording_started(self, is_waking: bool) -> None:
@@ -435,12 +523,14 @@ class AppController(QObject):
     # Transcription & Model Events
     # ------------------------------------------------------------------
     def _on_model_download_progress(self, model_name: str, pct: int, _detail: str) -> None:
+        self.window.home_page.set_download_progress(True, pct)
         self.window.settings_page.set_model_download_progress(True, pct)
         self.window.settings_page.set_model_status(f"Downloading {model_name}… {pct}%", "warning")
 
     def _on_model_loaded(self, model_name: str, device: str, fallback_reason: str) -> None:
         self._was_sleeping = False
         self._last_activity = time.monotonic()
+        self.window.home_page.set_download_progress(False, 0)
         self.window.home_page.set_reload_enabled(True)
         self.window.settings_page.set_reload_enabled(True)
         self.window.settings_page.set_model_download_progress(False, 0)
@@ -467,6 +557,7 @@ class AppController(QObject):
         self._refresh_telemetry()
 
     def _on_model_error(self, error_msg: str) -> None:
+        self.window.home_page.set_download_progress(False, 0)
         self.window.home_page.set_reload_enabled(True)
         self.window.settings_page.set_reload_enabled(True)
         self.window.settings_page.set_model_download_progress(False, 0)
@@ -482,39 +573,109 @@ class AppController(QObject):
         self.window.settings_page.set_model_status("Model sleeping (VRAM released)", "muted")
         self._refresh_telemetry()
 
+    def _on_live_preview_updated(self, committed: str, provisional: str) -> None:
+        if not self.audio.is_recording:
+            return
+        self.window.home_page.set_live_preview(committed, provisional)
+        preview_tail = " ".join(p for p in (committed.strip(), provisional.strip()) if p)[-44:]
+        if preview_tail:
+            self._show_overlay_if_enabled(preview_tail, "listening")
+
     def _on_transcription_ready(self, result: str, detected: str, device: str, remaining: int) -> None:
         self._last_activity = time.monotonic()
-        dev_name = "CPU" if device == "cpu" else "GPU"
-
-        if result:
-            self._last_transcript = result
-            self.window.home_page.set_transcript(result, detected_language=detected)
-            self.window.history_page.add_entry(
-                TranscriptEntry(
-                    timestamp=datetime.now().strftime("%H:%M:%S"),
-                    text=result,
-                    language=detected,
-                    device=device,
-                )
-            )
-            if self.audio.is_recording:
-                self.state_mgr.set_status("Listening… release to finish", "active")
-                self.state_mgr.set_state("listening")
-            elif remaining > 0:
-                self.state_mgr.set_status("Transcribing next phrase…", "transcribing")
-                self.state_mgr.set_state("transcribing")
-            else:
-                self.state_mgr.set_status(f"{detected} detected · {dev_name} · Ready", "success")
-                self.state_mgr.set_state("ready")
-                self._show_overlay_if_enabled("Done", mode="done", auto_hide_ms=650)
-
-            if self.settings.paste:
-                QTimer.singleShot(120, lambda r=result: self.paste_service.paste_async(r))
-        else:
+        if not result:
             if not self.audio.is_recording and remaining == 0:
                 self.state_mgr.set_status("No speech detected — try again", "warning")
                 self.state_mgr.set_state("ready")
                 self.overlay.hide_animated()
+            return
+
+        mode = self.settings.operating_mode
+        policy = self._active_policy or self.resource_manager.evaluate_policy(wants_llm=False)
+        app_info = dict(self._active_app_info)
+
+        if policy.llm_allowed and not self.audio.is_recording:
+            self._pending_transcribe_meta = {
+                "detected": detected,
+                "device": device,
+                "remaining": remaining,
+                "mode": mode,
+            }
+            self.state_mgr.set_state("refining")
+            self.state_mgr.set_status("Refining speech with local AI…", "transcribing")
+            self._show_overlay_if_enabled("Refining…", "refining")
+            self.refinement.refine_async(result, detected, policy, app_info)
+            return
+
+        app_profile = (
+            detect_app_profile(app_info.get("process_name", ""), app_info.get("window_title", ""))
+            if self.settings.context_awareness_enabled and app_info
+            else "general"
+        )
+        self._finalize_transcript_output(
+            final_text=result,
+            raw_text=result,
+            detected=detected,
+            device=device,
+            mode="instant" if mode == "instant" else mode,
+            app_profile=app_profile,
+            was_refined=False,
+            remaining=remaining,
+        )
+
+    def _on_refinement_ready(self, final_text: str, raw_text: str, app_profile: str, was_refined: bool) -> None:
+        meta = dict(self._pending_transcribe_meta)
+        self._pending_transcribe_meta.clear()
+        self._finalize_transcript_output(
+            final_text=final_text,
+            raw_text=raw_text,
+            detected=str(meta.get("detected", "")),
+            device=str(meta.get("device", "cpu")),
+            mode=self.settings.operating_mode,
+            app_profile=app_profile,
+            was_refined=was_refined,
+            remaining=int(meta.get("remaining", 0)),
+        )
+
+    def _finalize_transcript_output(
+        self,
+        final_text: str,
+        raw_text: str,
+        detected: str,
+        device: str,
+        mode: str,
+        app_profile: str,
+        was_refined: bool,
+        remaining: int,
+    ) -> None:
+        dev_name = "CPU" if device == "cpu" else "GPU"
+        self._last_transcript = final_text
+        self.window.home_page.set_transcript(final_text, detected_language=detected)
+        self.window.history_page.add_entry(
+            TranscriptEntry(
+                timestamp=datetime.now().strftime("%H:%M:%S"),
+                text=final_text,
+                language=detected,
+                device=device,
+                raw_text=raw_text if was_refined else "",
+                mode=mode,
+                app_context=app_profile,
+            )
+        )
+        if self.audio.is_recording:
+            self.state_mgr.set_status("Listening… release to finish", "active")
+            self.state_mgr.set_state("listening")
+        elif remaining > 0:
+            self.state_mgr.set_status("Transcribing next phrase…", "transcribing")
+            self.state_mgr.set_state("transcribing")
+        else:
+            suffix = " · AI Refined" if was_refined else ""
+            self.state_mgr.set_status(f"{detected} detected · {dev_name}{suffix} · Ready", "success")
+            self.state_mgr.set_state("ready")
+            self._show_overlay_if_enabled("Done", mode="done", auto_hide_ms=650)
+
+        if self.settings.paste:
+            QTimer.singleShot(120, lambda r=final_text: self.paste_service.paste_async(r))
 
     def _on_transcription_error(self, err_msg: str, remaining: int) -> None:
         self.window.home_page.set_reload_enabled(True)
@@ -600,6 +761,28 @@ class AppController(QObject):
         self.settings.update(overlay_position=position_code)
         self.overlay.set_overlay_position(self.settings.overlay_position)
 
+    def _apply_theme_tokens(self, theme_mode: str) -> None:
+        mode = set_theme_mode(theme_mode)
+        qss = load_stylesheet(mode)
+        if qss:
+            self.app.setStyleSheet(qss)
+
+    def _toggle_theme_mode(self) -> None:
+        next_mode = "light" if self.settings.theme_mode == "dark" else "dark"
+        self._on_theme_mode_changed(next_mode)
+
+    def _on_theme_mode_changed(self, theme_mode: str) -> None:
+        self.settings.update(theme_mode=theme_mode)
+        self._apply_theme_tokens(self.settings.theme_mode)
+        apply_dark_rounded_window(int(self.window.winId()), dark=(self.settings.theme_mode == "dark"))
+        self.window.home_page.refresh_theme(self.settings.theme_mode)
+        self.window.settings_page.set_theme_mode(self.settings.theme_mode)
+        self.window.home_page.set_runtime_state(self.state_mgr.state)
+        self.window.home_page.set_status_message(self.state_mgr.status_text, self.state_mgr.status_tone)
+        self.window.update()
+        self.overlay.update()
+        self.state_mgr.set_status(f"Switched to {self.settings.theme_mode.title()} Mode", "success")
+
     def _on_overlay_toggled(self, checked: bool) -> None:
         self.settings.update(show_overlay=checked)
         if not checked:
@@ -612,6 +795,135 @@ class AppController(QObject):
 
     def _on_auto_update_toggled(self, checked: bool) -> None:
         self.settings.update(auto_update=checked)
+
+    # ------------------------------------------------------------------
+    # Rorishper 2.0 Mode, Local LLM & Dictionary Actions
+    # ------------------------------------------------------------------
+    def _refresh_llm_status(self) -> None:
+        backend = self.settings.llm_backend
+        model_key = self.settings.llm_model
+        meta = LLM_MODELS.get(model_key, {})
+        if backend == "disabled":
+            self.window.settings_page.set_llm_status("Local AI refinement disabled", "muted")
+        elif backend == "llama_cpp":
+            if self.runtime_downloader.is_ready_for(model_key):
+                self.window.settings_page.set_llm_status(
+                    f"Ready: {meta.get('label', model_key)} (built-in llama.cpp)", "success"
+                )
+            else:
+                self.window.settings_page.set_llm_status(
+                    f"Not downloaded: {meta.get('label', model_key)} (~{meta.get('size_mb', 0)} MB)", "warning"
+                )
+        elif backend == "ollama":
+            ok = self.llm_backends["ollama"].is_available()
+            self.window.settings_page.set_llm_status(
+                "Ollama server detected" if ok else "Ollama server not running (optional)",
+                "success" if ok else "warning",
+            )
+        elif backend == "cloud":
+            self.window.settings_page.set_llm_status(
+                "Offline-Only Mode blocks Cloud API" if self.settings.offline_only else "Cloud OpenAI-compatible API selected",
+                "warning" if self.settings.offline_only else "muted",
+            )
+
+    def _ensure_smart_assets_if_needed(self) -> None:
+        if self._shutting_down or self.settings.offline_only:
+            return
+        mode = self.settings.operating_mode
+        wants_llm = mode == "smart" or (mode == "live_preview" and self.settings.live_preview_refine)
+        if not wants_llm or self.settings.llm_backend != "llama_cpp":
+            return
+        if self.runtime_downloader.is_ready_for(self.settings.llm_model):
+            return
+        if self.runtime_downloader.is_busy():
+            return
+        self.window.settings_page.set_llm_download_progress(True, 0)
+        self.window.home_page.set_download_progress(True, 0)
+        self.state_mgr.set_status(
+            "Downloading refinement model · Instant Dictation is ready to use in the meantime.",
+            "warning",
+        )
+        self.runtime_downloader.ensure_assets_async(
+            self.settings.llm_model,
+            prefer_cuda=self._cuda_available,
+        )
+
+    def _on_operating_mode_changed(self, mode: str) -> None:
+        self.settings.update(operating_mode=mode)
+        self.window.home_page.set_operating_mode(mode)
+        self.window.settings_page.set_operating_mode(mode)
+        wants_llm = mode == "smart" or (mode == "live_preview" and self.settings.live_preview_refine)
+        if wants_llm and self.settings.llm_backend == "llama_cpp":
+            if not self.runtime_downloader.is_ready_for(self.settings.llm_model):
+                if self.settings.offline_only:
+                    self.state_mgr.set_status(
+                        "Offline-Only Mode is active · Instant Dictation will be used.",
+                        "warning",
+                    )
+                else:
+                    self._ensure_smart_assets_if_needed()
+                return
+        self.state_mgr.set_status(f"Mode switched to {mode.replace('_', ' ').title()}", "success")
+
+    def _on_llm_backend_changed(self, backend: str) -> None:
+        if self.runtime_downloader.is_busy():
+            return
+        self.settings.update(llm_backend=backend)
+        self.resource_manager.unload_llm()
+        self._refresh_llm_status()
+
+    def _on_llm_model_changed(self, model_key: str) -> None:
+        if self.runtime_downloader.is_busy():
+            return
+        self.settings.update(llm_model=model_key)
+        self.resource_manager.unload_llm()
+        self._refresh_llm_status()
+
+    def _on_llm_download_requested(self) -> None:
+        if self.settings.offline_only:
+            self.window.settings_page.set_llm_status("Disable Offline-Only Mode to download assets", "error")
+            return
+        self.window.settings_page.set_llm_download_progress(True, 0)
+        self.window.home_page.set_download_progress(True, 0)
+        self.runtime_downloader.ensure_assets_async(
+            self.settings.llm_model,
+            prefer_cuda=self._cuda_available,
+        )
+
+    def _on_llm_remove_requested(self) -> None:
+        if self.runtime_downloader.is_busy():
+            return
+        self.resource_manager.unload_llm()
+        self.runtime_downloader.remove_model(self.settings.llm_model)
+        self._refresh_llm_status()
+
+    def _on_llm_download_progress(self, label: str, pct: int, detail: str) -> None:
+        self.window.settings_page.set_llm_download_progress(True, pct)
+        self.window.settings_page.set_llm_status(f"{label}: {detail}", "warning")
+        self.window.home_page.set_download_progress(True, pct)
+        if not self.audio.is_recording and not self.transcription.is_busy():
+            self.state_mgr.set_status(
+                f"Downloading refinement model ({detail}) · Instant Dictation is ready in the meantime.",
+                "warning",
+            )
+
+    def _on_llm_download_finished(self, ok: bool, msg: str) -> None:
+        self.window.settings_page.set_llm_download_progress(False, 0)
+        self.window.home_page.set_download_progress(False, 0)
+        if ok:
+            self._refresh_llm_status()
+            if self.settings.operating_mode in ("smart", "live_preview"):
+                self.state_mgr.set_status("Refinement model ready · Smart Dictation is now active.", "success")
+            else:
+                self.state_mgr.set_status(msg, "success")
+        else:
+            self.window.settings_page.set_llm_status(f"Download failed: {msg}", "error")
+            if "cancelled" in msg.lower():
+                self.state_mgr.set_status("Refinement download cancelled · Instant Dictation remains active.", "muted")
+
+    def _open_dictionary_dialog(self) -> None:
+        dlg = DictionaryDialog(self.dictionary, parent=self.window)
+        dlg.exec()
 
     # ------------------------------------------------------------------
     # Updates & Rollback
@@ -821,9 +1133,11 @@ class AppController(QObject):
         self._idle_timer.stop()
         self._wake_timer.stop()
         self.settings.save()
+        self.runtime_downloader.cancel()
         self.hotkey.stop()
         if self.audio.is_recording:
             self.audio.stop()
+        self.resource_manager.shutdown()
         self.transcription.stop()
         self.overlay.hide_immediate()
         self.overlay.close()

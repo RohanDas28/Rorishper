@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from typing import Callable
 
 import numpy as np
 import sounddevice as sd
@@ -20,6 +21,11 @@ class AudioCaptureService:
         self._parts: list[np.ndarray] = []
         self._stream: sd.InputStream | None = None
         self._latest_rms: float = 0.0
+        self._chunk_callback: Callable[[np.ndarray], None] | None = None
+
+    def set_chunk_callback(self, callback: Callable[[np.ndarray], None] | None) -> None:
+        with self._lock:
+            self._chunk_callback = callback
 
     @property
     def is_recording(self) -> bool:
@@ -88,9 +94,17 @@ class AudioCaptureService:
     def _audio_callback(self, indata, frames, timing, status) -> None:
         if not self._recording:
             return
+        chunk = indata.copy()
+        cb = None
         with self._lock:
             if self._recording:
-                self._parts.append(indata.copy())
+                self._parts.append(chunk)
+                cb = self._chunk_callback
+        if cb is not None:
+            try:
+                cb(chunk.reshape(-1))
+            except Exception:
+                pass
         block_rms = float(np.sqrt(np.mean(np.square(indata, dtype=np.float32))))
         self._latest_rms = max(min(1.0, block_rms * 18.0), self._latest_rms * 0.78)
 

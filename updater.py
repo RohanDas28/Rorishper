@@ -70,7 +70,9 @@ PROTECTED_DIRS = {
 PROTECTED_FILES = {
     "settings.json",
     "settings.v1.backup.json",
+    "settings.v2.backup.json",
     "settings.corrupt.backup.json",
+    "dictionary.json",
     ".rorishper_update_pending.json",
     ".rorishper_launch_ok",
     ".rorishper_update_notice.json",

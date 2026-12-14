@@ -182,14 +182,14 @@ class TrayService(QObject):
         if self._status_action is not None:
             self._status_action.setText(status_text)
 
-        if state in ("listening", "transcribing", "loading"):
+        if state in ("listening", "transcribing", "loading", "refining", "downloading", "initializing"):
             if not self._anim_timer.isActive():
                 self._anim_timer.start()
         else:
             self._anim_timer.stop()
 
     def _on_anim_tick(self) -> None:
-        if self._tray is None or self._state not in ("listening", "transcribing", "loading"):
+        if self._tray is None or self._state not in ("listening", "transcribing", "loading", "refining", "downloading", "initializing"):
             self._anim_timer.stop()
             return
         self._anim_frame += 1

@@ -178,6 +178,32 @@ QComboBox QAbstractItemView {
     outline: none;
 }
 
+QSpinBox {
+    background-color: #1A1F2E;
+    border: 1px solid #283048;
+    border-radius: 9px;
+    padding: 5px 10px;
+    color: #F1F3F8;
+    font-size: 12.5px;
+    min-height: 22px;
+    min-width: 92px;
+}
+
+QSpinBox:hover {
+    background-color: #21273A;
+    border-color: #374264;
+}
+
+QSpinBox:focus {
+    border-color: #7C6CF0;
+}
+
+QSpinBox::up-button, QSpinBox::down-button {
+    background: transparent;
+    border: none;
+    width: 18px;
+}
+
 /* ScrollAreas & Thin Scrollbars */
 QScrollArea {
     background-color: transparent;

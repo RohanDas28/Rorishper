@@ -13,7 +13,9 @@ from rorishper.constants import ICONS_DIR
 
 
 class Palette:
-    """Restrained dark obsidian & indigo-violet design tokens."""
+    """Design tokens supporting both Dark Obsidian and Light (White) modes."""
+
+    THEME_MODE = "dark"
 
     BG_BASE = "#0B0D12"
     BG_SIDEBAR = "#0F1219"
@@ -47,15 +49,112 @@ class Palette:
     STATE_ERROR = "#EF6461"
 
     STATE_COLORS: dict[str, str] = {
+        "initializing": STATE_LOADING,
+        "downloading": ACCENT_COBALT,
+        "loading": STATE_LOADING,
+        "waking": STATE_LOADING,
         "ready": STATE_READY,
         "listening": STATE_LISTENING,
         "transcribing": STATE_TRANSCRIBING,
-        "loading": STATE_LOADING,
-        "waking": STATE_LOADING,
+        "refining": ACCENT_LAVENDER,
+        "pasting": STATE_READY,
+        "resource_constrained": STATE_LOADING,
+        "cpu_fallback": STATE_LOADING,
+        "unloading": STATE_SLEEPING,
         "sleeping": STATE_SLEEPING,
         "error": STATE_ERROR,
         "done": STATE_READY,
     }
+
+    @classmethod
+    def is_light(cls) -> bool:
+        return cls.THEME_MODE == "light"
+
+
+_DARK_TOKENS: dict[str, str] = {
+    "BG_BASE": "#0B0D12",
+    "BG_SIDEBAR": "#0F1219",
+    "BG_SURFACE": "#131722",
+    "BG_SURFACE_ALT": "#161B28",
+    "BG_WELL": "#0E1119",
+    "BG_CONTROL": "#1B2030",
+    "BG_CONTROL_HOVER": "#232A3E",
+    "BG_CONTROL_PRESSED": "#171C2A",
+    "BORDER_SUBTLE": "#1E2436",
+    "BORDER_CONTROL": "#272F46",
+    "BORDER_FOCUS": "#7C6CF0",
+    "TEXT_PRIMARY": "#F1F3F8",
+    "TEXT_SECONDARY": "#9AA2B8",
+    "TEXT_MUTED": "#687087",
+    "ACCENT_PRIMARY": "#7C6CF0",
+    "ACCENT_HOVER": "#8D7FF5",
+    "ACCENT_PRESSED": "#6959DC",
+    "ACCENT_COBALT": "#6384F5",
+    "ACCENT_LAVENDER": "#B48EF4",
+    "ACCENT_SHADOW": "#2E2759",
+    "STATE_READY": "#22C58B",
+    "STATE_LISTENING": "#7C6CF0",
+    "STATE_TRANSCRIBING": "#B48EF4",
+    "STATE_LOADING": "#F0A842",
+    "STATE_SLEEPING": "#6E778D",
+    "STATE_ERROR": "#EF6461",
+}
+
+_LIGHT_TOKENS: dict[str, str] = {
+    "BG_BASE": "#F5F7FB",
+    "BG_SIDEBAR": "#FFFFFF",
+    "BG_SURFACE": "#FFFFFF",
+    "BG_SURFACE_ALT": "#F0F3FA",
+    "BG_WELL": "#EEF1F8",
+    "BG_CONTROL": "#ECEFF7",
+    "BG_CONTROL_HOVER": "#E2E7F4",
+    "BG_CONTROL_PRESSED": "#D8DFEF",
+    "BORDER_SUBTLE": "#E2E6F0",
+    "BORDER_CONTROL": "#CFD6E6",
+    "BORDER_FOCUS": "#6355E8",
+    "TEXT_PRIMARY": "#0F172A",
+    "TEXT_SECONDARY": "#334155",
+    "TEXT_MUTED": "#475569",
+    "ACCENT_PRIMARY": "#6355E8",
+    "ACCENT_HOVER": "#7567F5",
+    "ACCENT_PRESSED": "#5043D1",
+    "ACCENT_COBALT": "#4668E8",
+    "ACCENT_LAVENDER": "#8B5CF6",
+    "ACCENT_SHADOW": "#DCD9FA",
+    "STATE_READY": "#129E6B",
+    "STATE_LISTENING": "#6355E8",
+    "STATE_TRANSCRIBING": "#8B5CF6",
+    "STATE_LOADING": "#D98218",
+    "STATE_SLEEPING": "#6B7280",
+    "STATE_ERROR": "#DC4442",
+}
+
+
+def set_theme_mode(mode: str) -> str:
+    """Switch active Palette tokens between 'dark' and 'light'."""
+    norm = "light" if str(mode).strip().lower() == "light" else "dark"
+    tokens = _LIGHT_TOKENS if norm == "light" else _DARK_TOKENS
+    Palette.THEME_MODE = norm
+    for k, v in tokens.items():
+        setattr(Palette, k, v)
+    Palette.STATE_COLORS.update({
+        "initializing": Palette.STATE_LOADING,
+        "downloading": Palette.ACCENT_COBALT,
+        "loading": Palette.STATE_LOADING,
+        "waking": Palette.STATE_LOADING,
+        "ready": Palette.STATE_READY,
+        "listening": Palette.STATE_LISTENING,
+        "transcribing": Palette.STATE_TRANSCRIBING,
+        "refining": Palette.ACCENT_LAVENDER,
+        "pasting": Palette.STATE_READY,
+        "resource_constrained": Palette.STATE_LOADING,
+        "cpu_fallback": Palette.STATE_LOADING,
+        "unloading": Palette.STATE_SLEEPING,
+        "sleeping": Palette.STATE_SLEEPING,
+        "error": Palette.STATE_ERROR,
+        "done": Palette.STATE_READY,
+    })
+    return norm
 
 
 _RESOLVED_FONT_FAMILY: str | None = None
@@ -94,15 +193,65 @@ def ui_font(
     return font
 
 
-def load_stylesheet() -> str:
-    """Load styles.qss and inject resolved font stack."""
+_LIGHT_QSS_MAP: tuple[tuple[str, str], ...] = (
+    ("#0B0D12", "#F5F7FB"),
+    ("#0F1219", "#FFFFFF"),
+    ("#11151F", "#FFFFFF"),
+    ("#131722", "#FFFFFF"),
+    ("#131723", "#FFFFFF"),
+    ("#141926", "#F8FAFE"),
+    ("#151926", "#F3F5FB"),
+    ("#151A28", "#FFFFFF"),
+    ("#161B28", "#FFFFFF"),
+    ("#161B29", "#ECEFF7"),
+    ("#171A2B", "#F2F0FE"),
+    ("#181D2B", "#E6EAF4"),
+    ("#1A1E2D", "#ECEAFE"),
+    ("#1A1F2E", "#F8F9FD"),
+    ("#1B2130", "#E6E9F2"),
+    ("#1B2132", "#DCE1EE"),
+    ("#1C2131", "#E2E6F0"),
+    ("#1D2333", "#E2E6F0"),
+    ("#1E2436", "#E2E6F0"),
+    ("#21273A", "#EFF2FA"),
+    ("#21283C", "#DDE2EE"),
+    ("#22293D", "#D6DCEB"),
+    ("#232B40", "#DCE1EE"),
+    ("#272E44", "#CBD2E3"),
+    ("#283048", "#CFD6E6"),
+    ("#283049", "#CFD6E6"),
+    ("#2B2A52", "#E8E5FD"),
+    ("#2B3450", "#BCC5DB"),
+    ("#2D3550", "#CFD6E6"),
+    ("#363E62", "#6355E8"),
+    ("#374264", "#9BA7C4"),
+    ("#3B4566", "#9AA5BF"),
+    ("#3D367A", "#C4BCF7"),
+    ("#0D1018", "#F9FAFD"),
+    ("#F0F3F8", "#0F172A"),
+    ("#F1F3F8", "#0F172A"),
+    ("#F3F5FA", "#0F172A"),
+    ("#A99CF6", "#5B4CE0"),
+    ("#9AA2B8", "#334155"),
+    ("#8E96AD", "#334155"),
+    ("#7D859C", "#475569"),
+    ("#707992", "#475569"),
+)
+
+
+def load_stylesheet(theme_mode: str = "dark") -> str:
+    """Load styles.qss and inject resolved font stack and theme colors."""
     qss_path = Path(__file__).resolve().parent / "styles.qss"
     try:
         raw = qss_path.read_text(encoding="utf-8")
     except OSError:
         return ""
     primary = resolve_ui_font_family()
-    return raw.replace("{{FONT_FAMILY}}", f'"{primary}", "Segoe UI Variable", "Segoe UI", sans-serif')
+    qss = raw.replace("{{FONT_FAMILY}}", f'"{primary}", "Segoe UI Variable", "Segoe UI", sans-serif')
+    if str(theme_mode).strip().lower() == "light":
+        for dark_hex, light_hex in _LIGHT_QSS_MAP:
+            qss = qss.replace(dark_hex, light_hex)
+    return qss
 
 
 def load_brand_pixmap(size: int = 36) -> QPixmap | None:

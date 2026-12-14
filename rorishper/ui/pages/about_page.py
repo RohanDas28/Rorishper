@@ -112,21 +112,26 @@ class AboutPage(QWidget):
             ("Framework", f"PySide6 {pyside_ver} (Qt {qVersion()})"),
             ("Python", f"{platform.python_version()} ({platform.machine()})"),
             ("Compute Hardware", "NVIDIA CUDA detected (FP16)" if cuda_available else "CPU mode (INT8)"),
+            ("AI Runtime", "Built-in llama.cpp (no Ollama required)"),
             ("Settings File", str(CONFIG_PATH)),
             ("Model Cache", cache_root),
         ]
         self._runtime_device_lbl: QLabel | None = None
+        self._ai_runtime_lbl: QLabel | None = None
         for r_idx, (k, v) in enumerate(rows):
             k_lbl = QLabel(k)
-            k_lbl.setStyleSheet("color: #7D859C; font-size: 12px;")
+            k_lbl.setObjectName("MutedText")
+            k_lbl.setStyleSheet("font-size: 12px;")
             v_lbl = QLabel(v)
-            v_lbl.setStyleSheet("color: #E6E9F0; font-size: 12px;")
+            v_lbl.setStyleSheet(f"color: {Palette.TEXT_PRIMARY}; font-size: 12px;")
             v_lbl.setWordWrap(True)
             v_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             grid.addWidget(k_lbl, r_idx, 0, Qt.AlignmentFlag.AlignTop)
             grid.addWidget(v_lbl, r_idx, 1)
             if k == "Compute Hardware":
                 self._runtime_device_lbl = v_lbl
+            elif k == "AI Runtime":
+                self._ai_runtime_lbl = v_lbl
 
         d_layout.addLayout(grid)
         layout.addWidget(diag)
@@ -153,9 +158,9 @@ class AboutPage(QWidget):
             item_col.setSpacing(2)
             t = QLabel(title_txt)
             t.setFont(ui_font(9.6, t.font().Weight.Medium))
-            t.setStyleSheet(f"color: {Palette.TEXT_PRIMARY};")
             d = QLabel(desc_txt)
-            d.setStyleSheet("color: #7D859C; font-size: 11.5px;")
+            d.setObjectName("MutedText")
+            d.setStyleSheet("font-size: 11.5px;")
             d.setWordWrap(True)
             item_col.addWidget(t)
             item_col.addWidget(d)

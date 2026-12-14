@@ -4,6 +4,8 @@
 from pathlib import Path
 import sysconfig
 
+from PyInstaller.utils.hooks import collect_data_files
+
 block_cipher = None
 ROOT = Path(SPECPATH).resolve().parent
 
@@ -13,7 +15,7 @@ datas = [
     (str(ROOT / "version.json"), "."),
     (str(ROOT / "settings.json"), "."),
     (str(ROOT / "requirements.txt"), "."),
-]
+] + collect_data_files("faster_whisper", includes=["assets/*"])
 
 binaries = []
 nvidia_root = Path(sysconfig.get_paths()["purelib"]) / "nvidia"
@@ -33,6 +35,8 @@ hiddenimports = [
     "sounddevice",
     "pyperclip",
     "numpy",
+    "pynvml",
+    "onnxruntime",
 ]
 
 a = Analysis(

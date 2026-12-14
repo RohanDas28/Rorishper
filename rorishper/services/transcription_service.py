@@ -58,6 +58,8 @@ class TranscriptionService(QObject):
         self._desired_generation = 0
         self._desired_model: str = DEFAULTS["model"]
         self._desired_language: str = DEFAULTS["language"]
+        self._device_preference: str = "auto"  # "auto" | "cuda" | "cpu"
+        self._cpu_threads: int = int(DEFAULTS.get("max_cpu_threads", 4))
         self._loading_model_name: str | None = None
         self._model_paths: dict[str, str] = dict(initial_model_paths or {})
         self._cublas_warmed_up = False
@@ -126,6 +128,14 @@ class TranscriptionService(QObject):
         with self._state_lock:
             self._desired_language = language or "auto"
 
+    def set_compute_constraints(self, device_preference: str = "auto", cpu_threads: int = 4) -> None:
+        """Apply compute constraints from ResourceManager (device='auto'|'cuda'|'cpu', cpu_threads)."""
+        pref = device_preference if device_preference in ("auto", "cuda", "cpu") else "auto"
+        threads = max(1, min(32, int(cpu_threads)))
+        with self._state_lock:
+            self._device_preference = pref
+            self._cpu_threads = threads
+
     def request_load(self, model_name: str, force: bool = False, quiet_status: bool = False) -> bool:
         with self._state_lock:
             self._desired_model = model_name
@@ -150,14 +160,50 @@ class TranscriptionService(QObject):
         self._cmd_queue.put(("load", gen, model_name))
         return True
 
-    def enqueue_transcription(self, audio: np.ndarray, model_name: str) -> int:
+    def enqueue_transcription(
+        self,
+        audio: np.ndarray,
+        model_name: str,
+        initial_prompt: str | None = None,
+        hotwords: str | None = None,
+    ) -> int:
         with self._state_lock:
             self._desired_model = model_name
             queued_ahead = self._pending_transcriptions + (1 if self._active_transcribing else 0)
             self._pending_transcriptions += 1
             lang = self._desired_language
-        self._cmd_queue.put(("transcribe", audio, model_name, lang))
+        self._cmd_queue.put(("transcribe", audio, model_name, lang, initial_prompt, hotwords))
         return queued_ahead
+
+    def transcribe_window(
+        self,
+        audio: np.ndarray,
+        language_mode: str | None = None,
+        initial_prompt: str | None = None,
+        hotwords: str | None = None,
+    ) -> str:
+        """Run fast provisional transcription on a sliding audio window if a model is ready."""
+        with self._state_lock:
+            model = self._model
+            lang = language_mode or self._desired_language
+        if model is None or len(audio) < SAMPLE_RATE // 4:
+            return ""
+        use_auto = not lang or lang == "auto"
+        kwargs: dict = {
+            "language": None if use_auto else lang,
+            "task": "transcribe",
+            "vad_filter": False,
+            "beam_size": 1,
+            "condition_on_previous_text": False,
+        }
+        if use_auto:
+            kwargs["multilingual"] = True
+        if initial_prompt:
+            kwargs["initial_prompt"] = initial_prompt
+        if hotwords:
+            kwargs["hotwords"] = hotwords
+        segments, _ = model.transcribe(audio, **kwargs)
+        return "".join(seg.text for seg in segments).strip()
 
     def request_unload(self) -> None:
         with self._state_lock:
@@ -215,13 +261,15 @@ class TranscriptionService(QObject):
                     def __init__(self, *args, **kwargs):
                         kwargs["disable"] = True
                         super().__init__(*args, **kwargs)
+                        self._bytes_done = int(getattr(self, "initial", 0) or 0)
 
                     def update(self, n=1):
-                        super().update(n)
+                        if n:
+                            self._bytes_done += int(n)
                         total = getattr(self, "total", None) or 0
-                        current = getattr(self, "n", 0) or 0
+                        current = self._bytes_done
                         now = time.monotonic()
-                        if total >= 1_048_576 and (now - last_emit[0] >= 0.25 or current >= total):
+                        if total >= 1_048_576 and (now - last_emit[0] >= 0.20 or current >= total):
                             last_emit[0] = now
                             pct = min(100, int(round(100.0 * current / total)))
                             mb_done = current / (1024 * 1024)
@@ -264,30 +312,41 @@ class TranscriptionService(QObject):
         with self._state_lock:
             if generation != self._desired_generation:
                 return None, None, None
+            pref = self._device_preference
+            cpu_threads = self._cpu_threads
 
-        self.status_changed.emit(f"Loading {model_name} on GPU…", "warning")
         gpu_err_msg = None
-        try:
-            model = WhisperModel(local_path, device="cuda", compute_type="float16", local_files_only=True)
-            if not self._cublas_warmed_up:
-                warmup, _ = model.transcribe(
-                    np.zeros(SAMPLE_RATE, dtype=np.float32),
-                    language="en",
-                    vad_filter=False,
-                    beam_size=1,
-                )
-                list(warmup)
-                self._cublas_warmed_up = True
-            return model, "cuda", None
-        except Exception as gpu_error:
-            gpu_err_msg = str(gpu_error)
+        if pref != "cpu":
+            self.status_changed.emit(f"Loading {model_name} on GPU…", "warning")
+            try:
+                model = WhisperModel(local_path, device="cuda", compute_type="float16", local_files_only=True)
+                if not self._cublas_warmed_up:
+                    warmup, _ = model.transcribe(
+                        np.zeros(SAMPLE_RATE, dtype=np.float32),
+                        language="en",
+                        vad_filter=False,
+                        beam_size=1,
+                    )
+                    list(warmup)
+                    self._cublas_warmed_up = True
+                return model, "cuda", None
+            except Exception as gpu_error:
+                gpu_err_msg = str(gpu_error)
+        else:
+            gpu_err_msg = "Resource policy selected CPU fallback"
 
         with self._state_lock:
             if generation != self._desired_generation:
                 return None, None, None
 
-        self.status_changed.emit(f"CUDA unavailable — loading {model_name} on CPU…", "warning")
-        model = WhisperModel(local_path, device="cpu", compute_type="int8", local_files_only=True)
+        self.status_changed.emit(f"Loading {model_name} on CPU ({cpu_threads} threads)…", "warning")
+        model = WhisperModel(
+            local_path,
+            device="cpu",
+            compute_type="int8",
+            cpu_threads=cpu_threads,
+            local_files_only=True,
+        )
         return model, "cpu", gpu_err_msg
 
     def _handle_load(self, generation: int, model_name: str) -> None:
@@ -338,7 +397,14 @@ class TranscriptionService(QObject):
         with self._state_lock:
             return self._model, self._device_used
 
-    def _handle_transcribe(self, audio: np.ndarray, requested_model: str, language_mode: str) -> None:
+    def _handle_transcribe(
+        self,
+        audio: np.ndarray,
+        requested_model: str,
+        language_mode: str,
+        initial_prompt: str | None = None,
+        hotwords: str | None = None,
+    ) -> None:
         with self._state_lock:
             self._active_transcribing = True
         handled_accounting = False
@@ -365,6 +431,10 @@ class TranscriptionService(QObject):
             }
             if use_auto:
                 transcribe_kwargs["multilingual"] = True
+            if initial_prompt:
+                transcribe_kwargs["initial_prompt"] = initial_prompt
+            if hotwords:
+                transcribe_kwargs["hotwords"] = hotwords
 
             try:
                 segments, info = model.transcribe(audio, **transcribe_kwargs)
@@ -374,9 +444,16 @@ class TranscriptionService(QObject):
                     with self._state_lock:
                         target = self._loaded_model_name or self._desired_model
                         local_path = self._model_paths.get(target)
+                        cpu_threads = self._cpu_threads
                     if local_path:
                         self.status_changed.emit("GPU error — retrying on CPU…", "warning")
-                        cpu_model = WhisperModel(local_path, device="cpu", compute_type="int8", local_files_only=True)
+                        cpu_model = WhisperModel(
+                            local_path,
+                            device="cpu",
+                            compute_type="int8",
+                            cpu_threads=cpu_threads,
+                            local_files_only=True,
+                        )
                         with self._state_lock:
                             self._model = cpu_model
                             self._device_used = "cpu"
@@ -441,6 +518,12 @@ class TranscriptionService(QObject):
             elif kind == "load":
                 self._handle_load(cmd[1], cmd[2])
             elif kind == "transcribe":
-                self._handle_transcribe(cmd[1], cmd[2], cmd[3] if len(cmd) > 3 else "auto")
+                self._handle_transcribe(
+                    cmd[1],
+                    cmd[2],
+                    cmd[3] if len(cmd) > 3 else "auto",
+                    cmd[4] if len(cmd) > 4 else None,
+                    cmd[5] if len(cmd) > 5 else None,
+                )
             elif kind == "unload":
                 self._handle_unload()

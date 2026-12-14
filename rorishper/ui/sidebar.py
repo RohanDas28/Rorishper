@@ -139,9 +139,10 @@ class _SlidingIndicatorOverlay(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        is_light = Palette.is_light()
         rect = QRectF(0.0, self._y + 1.0, float(self.width()), self._h - 2.0)
-        painter.setPen(QPen(QColor("#292C4E"), 1.0))
-        painter.setBrush(QColor("#1A1E33"))
+        painter.setPen(QPen(QColor("#D0C9FA" if is_light else "#292C4E"), 1.0))
+        painter.setBrush(QColor("#EFECFD" if is_light else "#1A1E33"))
         painter.drawRoundedRect(rect, 9.0, 9.0)
 
         # Crisp left accent rail inside active pill
@@ -199,7 +200,8 @@ class SidebarNav(QFrame):
         name_row.addStretch()
 
         tagline = QLabel("Voice Studio")
-        tagline.setStyleSheet("color: #6B738B; font-size: 11px;")
+        tagline.setObjectName("MutedText")
+        tagline.setStyleSheet("font-size: 11px;")
         title_col.addLayout(name_row)
         title_col.addWidget(tagline)
         brand_row.addLayout(title_col, 1)
@@ -244,7 +246,8 @@ class SidebarNav(QFrame):
         top_status.addWidget(self._state_label, 1)
 
         self._sub_label = QLabel("Initializing…")
-        self._sub_label.setStyleSheet("color: #7D859C; font-size: 11px;")
+        self._sub_label.setObjectName("MutedText")
+        self._sub_label.setStyleSheet("font-size: 11px;")
         self._sub_label.setWordWrap(True)
 
         sb_layout.addLayout(top_status)

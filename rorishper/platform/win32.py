@@ -333,13 +333,13 @@ def get_clipboard_sequence_number() -> int:
         return 0
 
 
-def apply_dark_rounded_window(hwnd: int, border_bgr: int | None = None) -> None:
-    """Apply Windows 11 dark title bar, rounded corners, and optional subtle border color."""
+def apply_dark_rounded_window(hwnd: int, border_bgr: int | None = None, dark: bool = True) -> None:
+    """Apply Windows 11 dark/light title bar, rounded corners, and optional subtle border color."""
     if os.name != "nt" or not hwnd:
         return
     try:
         dwm = ctypes.windll.dwmapi
-        dark_mode = ctypes.c_int(1)
+        dark_mode = ctypes.c_int(1 if dark else 0)
         dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), 20, ctypes.byref(dark_mode), ctypes.sizeof(dark_mode))
         corner = ctypes.c_int(2)  # DWMWCP_ROUND
         dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), 33, ctypes.byref(corner), ctypes.sizeof(corner))
@@ -406,3 +406,155 @@ def show_native_message_box(title: str, message: str, error: bool = True) -> Non
         ctypes.windll.user32.MessageBoxW(None, message, title, flags)
     except Exception:
         pass
+
+
+# ============================================================================
+# Power Status, Process Priority, Process List & Foreground App Detection
+# ============================================================================
+class _SYSTEM_POWER_STATUS(ctypes.Structure):
+    _fields_ = [
+        ("ACLineStatus", ctypes.c_byte),
+        ("BatteryFlag", ctypes.c_byte),
+        ("BatteryLifePercent", ctypes.c_byte),
+        ("SystemStatusFlag", ctypes.c_byte),
+        ("BatteryLifeTime", wintypes.DWORD),
+        ("BatteryFullLifeTime", wintypes.DWORD),
+    ]
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+        ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD),
+        ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", wintypes.LONG),
+        ("dwFlags", wintypes.DWORD),
+        ("szExeFile", wintypes.WCHAR * 260),
+    ]
+
+
+def get_system_power_status() -> dict[str, object]:
+    """Query Windows AC power, battery percentage, and Battery Saver status."""
+    default = {
+        "ac_online": True,
+        "battery_pct": 100,
+        "has_battery": False,
+        "battery_saver": False,
+    }
+    if os.name != "nt":
+        return default
+    try:
+        status = _SYSTEM_POWER_STATUS()
+        if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+            return default
+        ac_raw = int(status.ACLineStatus) & 0xFF
+        pct_raw = int(status.BatteryLifePercent) & 0xFF
+        flag_raw = int(status.BatteryFlag) & 0xFF
+        saver_raw = int(status.SystemStatusFlag) & 0xFF
+        has_battery = (flag_raw & 128) == 0 and pct_raw != 255
+        return {
+            "ac_online": ac_raw != 0,
+            "battery_pct": 100 if pct_raw == 255 else max(0, min(100, pct_raw)),
+            "has_battery": has_battery,
+            "battery_saver": saver_raw == 1,
+        }
+    except Exception:
+        return default
+
+
+def set_process_priority(below_normal: bool = True) -> bool:
+    """Set current process priority class (BELOW_NORMAL_PRIORITY_CLASS or NORMAL_PRIORITY_CLASS)."""
+    if os.name != "nt":
+        return False
+    try:
+        BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+        NORMAL_PRIORITY_CLASS = 0x00000020
+        k32 = ctypes.windll.kernel32
+        handle = k32.GetCurrentProcess()
+        prio = BELOW_NORMAL_PRIORITY_CLASS if below_normal else NORMAL_PRIORITY_CLASS
+        return bool(k32.SetPriorityClass(handle, prio))
+    except Exception:
+        return False
+
+
+def get_foreground_app_info() -> dict[str, str]:
+    """Return executable name (lowercase) and window title of the active foreground window."""
+    if os.name != "nt":
+        return {"process_name": "", "window_title": "", "exe_path": ""}
+    k32 = ctypes.windll.kernel32
+    u32 = ctypes.windll.user32
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    proc_handle = None
+    try:
+        hwnd = u32.GetForegroundWindow()
+        if not hwnd:
+            return {"process_name": "", "window_title": "", "exe_path": ""}
+
+        title_len = u32.GetWindowTextLengthW(hwnd)
+        title = ""
+        if title_len > 0:
+            buf = ctypes.create_unicode_buffer(title_len + 1)
+            u32.GetWindowTextW(hwnd, buf, title_len + 1)
+            title = buf.value
+
+        pid = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        exe_path = ""
+        proc_name = ""
+        if pid.value:
+            proc_handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+            if proc_handle:
+                size = wintypes.DWORD(1024)
+                pbuf = ctypes.create_unicode_buffer(1024)
+                if k32.QueryFullProcessImageNameW(proc_handle, 0, pbuf, ctypes.byref(size)):
+                    exe_path = pbuf.value
+                    proc_name = Path(exe_path).name.lower()
+        return {
+            "process_name": proc_name,
+            "window_title": title,
+            "exe_path": exe_path,
+        }
+    except Exception:
+        return {"process_name": "", "window_title": "", "exe_path": ""}
+    finally:
+        if proc_handle:
+            try:
+                k32.CloseHandle(proc_handle)
+            except Exception:
+                pass
+
+
+def get_running_process_names() -> set[str]:
+    """Return lowercase executable names of currently running processes on Windows."""
+    if os.name != "nt":
+        return set()
+    k32 = ctypes.windll.kernel32
+    TH32CS_SNAPPROCESS = 0x00000002
+    INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
+    snap = None
+    names: set[str] = set()
+    try:
+        snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if not snap or snap == INVALID_HANDLE_VALUE:
+            return names
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+        if k32.Process32FirstW(snap, ctypes.byref(entry)):
+            while True:
+                if entry.szExeFile:
+                    names.add(str(entry.szExeFile).lower())
+                if not k32.Process32NextW(snap, ctypes.byref(entry)):
+                    break
+        return names
+    except Exception:
+        return names
+    finally:
+        if snap and snap != INVALID_HANDLE_VALUE:
+            try:
+                k32.CloseHandle(snap)
+            except Exception:
+                pass

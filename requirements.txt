@@ -6,3 +6,4 @@ nvidia-cudnn-cu12>=9,<10
 numpy>=1.26
 sounddevice>=0.5
 pyperclip>=1.9
+nvidia-ml-py>=12.0

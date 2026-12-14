@@ -25,6 +25,9 @@ class TranscriptEntry:
     text: str
     language: str
     device: str
+    raw_text: str = ""
+    mode: str = "instant"
+    app_context: str = ""
 
 
 class _HistoryCard(QFrame):
@@ -44,23 +47,42 @@ class _HistoryCard(QFrame):
         top = QHBoxLayout()
         top.setSpacing(8)
         time_lbl = QLabel(entry.timestamp)
-        time_lbl.setStyleSheet("color: #7D859C; font-size: 11px;")
+        time_lbl.setObjectName("MutedText")
+        time_lbl.setStyleSheet("font-size: 11px;")
         top.addWidget(time_lbl)
 
         if entry.language:
             lang_badge = QLabel(entry.language)
             lang_badge.setStyleSheet(
-                "background-color: #1B2032; color: #B48EF4; border: 1px solid #29314A; "
+                f"background-color: {Palette.BG_CONTROL}; color: {Palette.ACCENT_PRIMARY}; border: 1px solid {Palette.BORDER_CONTROL}; "
                 "border-radius: 5px; padding: 1px 6px; font-size: 10.5px; font-weight: 600;"
             )
             top.addWidget(lang_badge)
 
         dev_badge = QLabel("GPU" if entry.device == "cuda" else "CPU")
         dev_badge.setStyleSheet(
-            "background-color: #161B28; color: #8E96AD; border: 1px solid #242C42; "
+            f"background-color: {Palette.BG_SURFACE_ALT}; color: {Palette.TEXT_SECONDARY}; border: 1px solid {Palette.BORDER_SUBTLE}; "
             "border-radius: 5px; padding: 1px 6px; font-size: 10.5px; font-weight: 600;"
         )
         top.addWidget(dev_badge)
+
+        if entry.mode and entry.mode != "instant":
+            mode_lbl = "Smart AI" if entry.mode == "smart" else "Live"
+            mode_badge = QLabel(mode_lbl)
+            mode_badge.setStyleSheet(
+                "background-color: #1A2334; color: #22C58B; border: 1px solid #26364D; "
+                "border-radius: 5px; padding: 1px 6px; font-size: 10.5px; font-weight: 600;"
+            )
+            top.addWidget(mode_badge)
+
+        if entry.app_context and entry.app_context != "general":
+            ctx_badge = QLabel(entry.app_context.replace("_", " ").title())
+            ctx_badge.setStyleSheet(
+                "background-color: #161B28; color: #9AA2B8; border: 1px solid #242C42; "
+                "border-radius: 5px; padding: 1px 6px; font-size: 10.5px;"
+            )
+            top.addWidget(ctx_badge)
+
         top.addStretch()
 
         self._copy_btn = AnimatedButton("Copy", variant="ghost", icon_name="copy")
@@ -73,7 +95,7 @@ class _HistoryCard(QFrame):
         text_lbl.setWordWrap(True)
         text_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         text_lbl.setFont(ui_font(10.0))
-        text_lbl.setStyleSheet("color: #F0F3F8;")
+        text_lbl.setStyleSheet(f"color: {Palette.TEXT_PRIMARY};")
         layout.addWidget(text_lbl)
 
         self._reset_timer = QTimer(self)

@@ -1,6 +1,6 @@
 {
-  "version": "2.1.1",
-  "commit": "30010df",
-  "release_date": "2026-12-09",
-  "description": "Centralize version resolution to version.json across package, UI, and updater"
+  "version": "2.2.0",
+  "commit": "",
+  "release_date": "2026-12-14",
+  "description": "Rorishper 2.0: Smart Dictation, self-managed llama.cpp, Live Preview with Silero VAD, Premiere Pro GPU protection, battery-aware scheduling, and Personal Dictionary"
 }

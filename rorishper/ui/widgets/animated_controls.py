@@ -120,14 +120,23 @@ class AnimatedToggleSwitch(QAbstractButton):
         rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
         radius = rect.height() / 2.0
 
-        off_bg = _mix_color(QColor("#1F2536"), QColor("#272E43"), self._hover_progress)
+        is_light = Palette.is_light()
+        off_bg = _mix_color(
+            QColor("#CBD2E3" if is_light else "#1F2536"),
+            QColor("#BAC3D8" if is_light else "#272E43"),
+            self._hover_progress,
+        )
         on_bg = _mix_color(QColor(Palette.ACCENT_PRIMARY), QColor(Palette.ACCENT_HOVER), self._hover_progress)
         track_col = _mix_color(off_bg, on_bg, self._thumb_progress)
 
         if not self.isEnabled():
             track_col.setAlpha(110)
 
-        border_col = _mix_color(QColor("#2D3650"), QColor("#9184F7"), self._thumb_progress)
+        border_col = _mix_color(
+            QColor("#B7C0D6" if is_light else "#2D3650"),
+            QColor("#7567F5" if is_light else "#9184F7"),
+            self._thumb_progress,
+        )
         painter.setPen(QPen(border_col, 1.0))
         painter.setBrush(track_col)
         painter.drawRoundedRect(rect, radius, radius)
@@ -249,21 +258,29 @@ class AnimatedButton(QPushButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
+        is_light = Palette.is_light()
         if self._variant == "primary":
             bg_rest, bg_hov, bg_prs = QColor(Palette.ACCENT_PRIMARY), QColor(Palette.ACCENT_HOVER), QColor(Palette.ACCENT_PRESSED)
             bd_rest, bd_hov = QColor("#8D7FF5"), QColor("#A99CF6")
             fg_col = QColor("#FFFFFF")
         elif self._variant == "danger":
-            bg_rest, bg_hov, bg_prs = QColor("#3A1D24"), QColor("#4A242D"), QColor("#2D161C")
-            bd_rest, bd_hov = QColor("#7C3942"), QColor("#EF6461")
-            fg_col = QColor("#FCA5A5")
+            if is_light:
+                bg_rest, bg_hov, bg_prs = QColor("#FEE2E2"), QColor("#FECACA"), QColor("#FCA5A5")
+                bd_rest, bd_hov = QColor("#FCA5A5"), QColor("#EF4444")
+                fg_col = QColor("#B91C1C")
+            else:
+                bg_rest, bg_hov, bg_prs = QColor("#3A1D24"), QColor("#4A242D"), QColor("#2D161C")
+                bd_rest, bd_hov = QColor("#7C3942"), QColor("#EF6461")
+                fg_col = QColor("#FCA5A5")
         elif self._variant == "ghost":
-            bg_rest, bg_hov, bg_prs = QColor(27, 32, 48, 0), QColor("#1B2030"), QColor("#151926")
-            bd_rest, bd_hov = QColor(39, 47, 70, 0), QColor("#29324A")
+            hov_col = QColor(Palette.BG_CONTROL)
+            prs_col = QColor(Palette.BG_CONTROL_PRESSED)
+            bg_rest, bg_hov, bg_prs = QColor(0, 0, 0, 0), hov_col, prs_col
+            bd_rest, bd_hov = QColor(0, 0, 0, 0), QColor(Palette.BORDER_CONTROL)
             fg_col = _mix_color(QColor(Palette.TEXT_SECONDARY), QColor(Palette.TEXT_PRIMARY), self._hover)
         else:  # secondary
             bg_rest, bg_hov, bg_prs = QColor(Palette.BG_CONTROL), QColor(Palette.BG_CONTROL_HOVER), QColor(Palette.BG_CONTROL_PRESSED)
-            bd_rest, bd_hov = QColor(Palette.BORDER_CONTROL), QColor("#424C6F")
+            bd_rest, bd_hov = QColor(Palette.BORDER_CONTROL), QColor("#A4AFC9" if is_light else "#424C6F")
             fg_col = QColor(Palette.TEXT_PRIMARY)
 
         bg = _mix_color(bg_rest, bg_hov, self._hover)
@@ -407,13 +424,14 @@ class ShortcutKeycapButton(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
+        is_light = Palette.is_light()
         rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
         if self._capturing:
-            bg = _mix_color(QColor("#171B2C"), QColor("#202442"), self._pulse)
+            bg = _mix_color(QColor("#ECEAFE" if is_light else "#171B2C"), QColor("#DDD9FC" if is_light else "#202442"), self._pulse)
             bd = _mix_color(QColor(Palette.ACCENT_PRIMARY), QColor(Palette.ACCENT_LAVENDER), self._pulse)
         else:
-            bg = _mix_color(QColor("#151A27"), QColor("#1C2233"), self._hover)
-            bd = _mix_color(QColor("#262E45"), QColor(Palette.ACCENT_PRIMARY), self._hover * 0.85)
+            bg = _mix_color(QColor("#EEF1F8" if is_light else "#151A27"), QColor("#E4E9F4" if is_light else "#1C2233"), self._hover)
+            bd = _mix_color(QColor("#CFD6E6" if is_light else "#262E45"), QColor(Palette.ACCENT_PRIMARY), self._hover * 0.85)
 
         painter.setPen(QPen(bd, 1.15))
         painter.setBrush(bg)
@@ -442,11 +460,11 @@ class ShortcutKeycapButton(QWidget):
             cap_rect = QRectF(x, cap_y, cw, cap_h)
             # Subtle bottom key bezel
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#0B0D14"))
+            painter.setBrush(QColor("#CBD2E3" if is_light else "#0B0D14"))
             painter.drawRoundedRect(cap_rect.adjusted(0, 1.8, 0, 1.8), 6.5, 6.5)
 
-            cap_bg = _mix_color(QColor("#20273B"), QColor("#27304A"), self._hover)
-            cap_bd = _mix_color(QColor("#323B58"), QColor("#4A5580"), self._hover)
+            cap_bg = _mix_color(QColor("#FFFFFF" if is_light else "#20273B"), QColor("#F5F7FC" if is_light else "#27304A"), self._hover)
+            cap_bd = _mix_color(QColor("#CFD6E6" if is_light else "#323B58"), QColor("#9AA5BF" if is_light else "#4A5580"), self._hover)
             painter.setPen(QPen(cap_bd, 1.0))
             painter.setBrush(cap_bg)
             painter.drawRoundedRect(cap_rect, 6.5, 6.5)
@@ -481,7 +499,10 @@ class SegmentedStyleSelector(QWidget):
         self._hover_idx = -1
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(36)
-        self.setMinimumWidth(300)
+        fm = self.fontMetrics()
+        max_lbl_w = max((fm.horizontalAdvance(lbl) for _, lbl in self._items), default=80)
+        seg_w = max(100, max_lbl_w + 26)
+        self.setMinimumWidth(seg_w * max(1, len(self._items)) + 8)
 
         self._slide_anim = QPropertyAnimation(self, b"pillIndex", self)
         self._slide_anim.setDuration(190)
@@ -541,9 +562,10 @@ class SegmentedStyleSelector(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
+        is_light = Palette.is_light()
         outer = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
-        painter.setPen(QPen(QColor("#232A3E"), 1.0))
-        painter.setBrush(QColor("#141824"))
+        painter.setPen(QPen(QColor("#DCE1EE" if is_light else "#232A3E"), 1.0))
+        painter.setBrush(QColor("#EDF0F7" if is_light else "#141824"))
         painter.drawRoundedRect(outer, 9.5, 9.5)
 
         count = max(1, len(self._items))
@@ -555,14 +577,14 @@ class SegmentedStyleSelector(QWidget):
         if 0 <= self._hover_idx < count and self._hover_idx != self._selected_index:
             hx = pad + self._hover_idx * seg_w
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(255, 255, 255, 10))
+            painter.setBrush(QColor(0, 0, 0, 12) if is_light else QColor(255, 255, 255, 10))
             painter.drawRoundedRect(QRectF(hx + 1.0, pad, seg_w - 2.0, seg_h), 7.0, 7.0)
 
         # Animated active pill
         px = pad + self._pill_x * seg_w
         pill_rect = QRectF(px, pad, seg_w, seg_h)
-        painter.setPen(QPen(QColor("#4F4796"), 1.0))
-        painter.setBrush(QColor("#232347"))
+        painter.setPen(QPen(QColor("#C6BEF9" if is_light else "#4F4796"), 1.0))
+        painter.setBrush(QColor("#FFFFFF" if is_light else "#232347"))
         painter.drawRoundedRect(pill_rect, 7.0, 7.0)
 
         font = ui_font(9.2, QFontWeightMedium())
@@ -828,40 +850,43 @@ class _FloatingStyleCard(QWidget):
             self.clicked.emit(self.value)
 
     def _draw_mini_preview(self, painter: QPainter, box: QRectF) -> None:
-        painter.setPen(QPen(QColor("#1E2436"), 1.0))
-        painter.setBrush(QColor("#0B0E15"))
+        is_light = Palette.is_light()
+        painter.setPen(QPen(QColor("#DCE1EE" if is_light else "#1E2436"), 1.0))
+        painter.setBrush(QColor("#F3F5FA" if is_light else "#0B0E15"))
         painter.drawRoundedRect(box, 7.0, 7.0)
 
         cx = box.center().x()
         cy = box.center().y()
-        accent = _mix_color(QColor("#6384F5"), QColor(Palette.ACCENT_LAVENDER), 0.35 + 0.4 * self._select_anim_val)
+        accent = _mix_color(QColor(Palette.ACCENT_COBALT), QColor(Palette.ACCENT_LAVENDER), 0.35 + 0.4 * self._select_anim_val)
+        mini_surface = QColor("#FFFFFF" if is_light else "#171C2A")
+        mini_muted = QColor("#9AA2B8")
 
         if self.value == "Compact Capsule":
             pw, ph = 64.0, 18.0
             pill = QRectF(cx - pw / 2.0, cy - ph / 2.0, pw, ph)
             painter.setPen(QPen(accent, 1.0))
-            painter.setBrush(QColor("#171C2A"))
+            painter.setBrush(mini_surface)
             painter.drawRoundedRect(pill, ph / 2.0, ph / 2.0)
             for idx, h in enumerate((4.0, 8.0, 6.0, 9.0, 5.0)):
                 bx = pill.left() + 8.0 + idx * 4.2
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(accent)
                 painter.drawRoundedRect(QRectF(bx, cy - h / 2.0, 2.2, h), 1.1, 1.1)
-            painter.setBrush(QColor("#9AA2B8"))
+            painter.setBrush(mini_muted)
             painter.drawRoundedRect(QRectF(pill.left() + 34.0, cy - 1.5, 20.0, 3.0), 1.5, 1.5)
         elif self.value == "Spectrum Dock":
             dw, dh = 86.0, 28.0
             dock = QRectF(cx - dw / 2.0, cy - dh / 2.0, dw, dh)
             painter.setPen(QPen(accent, 1.0))
-            painter.setBrush(QColor("#161B28"))
+            painter.setBrush(mini_surface)
             painter.drawRoundedRect(dock, 6.0, 6.0)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(accent)
             painter.drawEllipse(QPointF(dock.left() + 8.0, dock.top() + 6.5), 2.0, 2.0)
-            painter.setBrush(QColor("#8E96AD"))
+            painter.setBrush(mini_muted)
             painter.drawRoundedRect(QRectF(dock.left() + 13.0, dock.top() + 5.2, 26.0, 2.4), 1.2, 1.2)
             well = QRectF(dock.left() + 6.0, dock.top() + 12.0, dw - 12.0, 11.0)
-            painter.setBrush(QColor("#0C0F18"))
+            painter.setBrush(QColor("#EDF0F7" if is_light else "#0C0F18"))
             painter.drawRoundedRect(well, 3.5, 3.5)
             for idx, h in enumerate((3.0, 6.0, 8.0, 5.0, 8.5, 6.0, 4.0, 7.0, 4.5, 3.0)):
                 bx = well.left() + 7.0 + idx * 6.2
@@ -876,7 +901,7 @@ class _FloatingStyleCard(QWidget):
             painter.setPen(QPen(ring, 1.0))
             painter.drawEllipse(QPointF(cx, ocy), orb_r + 4.0, orb_r + 4.0)
             painter.setPen(QPen(accent, 1.1))
-            painter.setBrush(QColor("#171C2A"))
+            painter.setBrush(mini_surface)
             painter.drawEllipse(QPointF(cx, ocy), orb_r, orb_r)
             for idx, h in enumerate((4.0, 9.0, 6.0, 8.0, 4.0)):
                 bx = cx - 8.5 + idx * 4.0
@@ -884,35 +909,36 @@ class _FloatingStyleCard(QWidget):
                 painter.setBrush(accent)
                 painter.drawRoundedRect(QRectF(bx, ocy - h / 2.0, 2.0, h), 1.0, 1.0)
             tag = QRectF(cx - 22.0, ocy + orb_r + 3.0, 44.0, 7.0)
-            painter.setBrush(QColor("#1D2335"))
+            painter.setBrush(QColor("#E2E6F2" if is_light else "#1D2335"))
             painter.drawRoundedRect(tag, 3.5, 3.5)
         else:  # Aurora Pill
             pw, ph = 92.0, 20.0
             pill = QRectF(cx - pw / 2.0, cy - ph / 2.0, pw, ph)
             painter.setPen(QPen(accent, 1.05))
-            painter.setBrush(QColor("#171C2A"))
+            painter.setBrush(mini_surface)
             painter.drawRoundedRect(pill, ph / 2.0, ph / 2.0)
             for idx, h in enumerate((4.0, 8.5, 5.5, 9.5, 6.5, 4.0)):
                 bx = pill.left() + 9.0 + idx * 4.2
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(accent)
                 painter.drawRoundedRect(QRectF(bx, cy - h / 2.0, 2.2, h), 1.1, 1.1)
-            painter.setPen(QPen(QColor("#2D3550"), 1.0))
+            painter.setPen(QPen(QColor("#CBD2E3" if is_light else "#2D3550"), 1.0))
             painter.drawLine(QPointF(pill.left() + 38.0, cy - 5.0), QPointF(pill.left() + 38.0, cy + 5.0))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(accent)
             painter.drawEllipse(QPointF(pill.left() + 45.0, cy), 2.0, 2.0)
-            painter.setBrush(QColor("#9AA2B8"))
+            painter.setBrush(mini_muted)
             painter.drawRoundedRect(QRectF(pill.left() + 51.0, cy - 1.5, 29.0, 3.0), 1.5, 1.5)
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
+        is_light = Palette.is_light()
         rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
-        bg = _mix_color(QColor("#141825"), QColor("#1A2031"), self._hover)
-        bg = _mix_color(bg, QColor("#191D34"), self._select_anim_val)
-        bd = _mix_color(QColor("#232A3E"), QColor("#394466"), self._hover)
+        bg = _mix_color(QColor("#FFFFFF" if is_light else "#141825"), QColor("#F5F7FC" if is_light else "#1A2031"), self._hover)
+        bg = _mix_color(bg, QColor("#F2F0FE" if is_light else "#191D34"), self._select_anim_val)
+        bd = _mix_color(QColor("#DCE1EE" if is_light else "#232A3E"), QColor("#BAC3D8" if is_light else "#394466"), self._hover)
         bd = _mix_color(bd, QColor(Palette.ACCENT_PRIMARY), self._select_anim_val)
 
         painter.setPen(QPen(bd, 1.15 if self._selected else 1.0))
@@ -1026,7 +1052,7 @@ class ConfirmDialog(QDialog):
 
         card = QFrame()
         card.setStyleSheet(
-            "QFrame { background-color: #131722; border: 1px solid #2A334D; border-radius: 14px; }"
+            f"QFrame {{ background-color: {Palette.BG_SURFACE}; border: 1px solid {Palette.BORDER_CONTROL}; border-radius: 14px; }}"
         )
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(20, 18, 20, 16)
@@ -1038,7 +1064,7 @@ class ConfirmDialog(QDialog):
 
         msg_lbl = QLabel(message)
         msg_lbl.setWordWrap(True)
-        msg_lbl.setStyleSheet("color: #9AA2B8; font-size: 12.5px; border: none;")
+        msg_lbl.setStyleSheet(f"color: {Palette.TEXT_SECONDARY}; font-size: 12.5px; border: none;")
         card_layout.addWidget(msg_lbl)
 
         btn_row = QHBoxLayout()

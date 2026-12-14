@@ -15,11 +15,17 @@ from rorishper.constants import (
     CONFIG_PATH,
     CONFIG_SCHEMA_VERSION,
     CONFIG_V1_BACKUP_PATH,
+    CONFIG_V2_BACKUP_PATH,
     DEFAULT_HOTKEY,
     DEFAULTS,
     LANGUAGE_OPTIONS,
+    LLM_BACKENDS,
+    LLM_MODELS,
+    LLM_UNLOAD_POLICIES,
+    OPERATING_MODES,
     OVERLAY_POSITIONS,
     OVERLAY_STYLES,
+    THEME_MODES,
     WHISPER_MODELS,
 )
 
@@ -334,6 +340,29 @@ def _normalize_overlay_position(raw_pos: Any) -> str:
     return "bottom_center"
 
 
+def _normalize_choice(raw_val: Any, valid_codes: set[str], default: str) -> str:
+    if isinstance(raw_val, str):
+        low = raw_val.strip().lower()
+        if low in valid_codes:
+            return low
+    return default
+
+
+def _coerce_int(val: Any, default: int, min_val: int, max_val: int) -> int:
+    try:
+        num = int(val)
+    except (TypeError, ValueError):
+        return default
+    return max(min_val, min(max_val, num))
+
+
+_VALID_MODES = {code for code, _ in OPERATING_MODES}
+_VALID_BACKENDS = {code for code, _ in LLM_BACKENDS}
+_VALID_UNLOAD_POLICIES = {code for code, _ in LLM_UNLOAD_POLICIES}
+_VALID_LLM_MODELS = set(LLM_MODELS.keys())
+_VALID_THEMES = {code for code, _ in THEME_MODES}
+
+
 def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -391,16 +420,18 @@ class SettingsManager:
             return self.as_dict()
 
         prev_schema = saved.get("config_version")
-        needs_v1_migration = not isinstance(prev_schema, int) or prev_schema < CONFIG_SCHEMA_VERSION
+        needs_migration = not isinstance(prev_schema, int) or prev_schema < CONFIG_SCHEMA_VERSION
 
-        if needs_v1_migration:
+        if needs_migration:
             try:
-                if not self.backup_path.exists():
-                    shutil.copy2(self.config_path, self.backup_path)
+                is_v1 = not isinstance(prev_schema, int) or prev_schema < 2
+                bak_target = self.backup_path if is_v1 else self.config_path.with_name(CONFIG_V2_BACKUP_PATH.name)
+                if not bak_target.exists():
+                    shutil.copy2(self.config_path, bak_target)
                     report.backup_created = True
-                    report.backup_path = self.backup_path
+                    report.backup_path = bak_target
             except OSError as exc:
-                report.warnings.append(f"Could not back up v1 settings: {exc}")
+                report.warnings.append(f"Could not back up previous settings: {exc}")
 
         merged = deepcopy(DEFAULTS)
         # Preserve every user key, including custom or legacy keys like model_paths
@@ -416,8 +447,25 @@ class SettingsManager:
         merged["animation_style"] = _normalize_animation_style(merged.get("animation_style"))
         merged["overlay_style"] = _normalize_overlay_style(merged.get("overlay_style"))
         merged["overlay_position"] = _normalize_overlay_position(merged.get("overlay_position"))
+        merged["theme_mode"] = _normalize_choice(merged.get("theme_mode"), _VALID_THEMES, DEFAULTS["theme_mode"])
         merged["auto_update"] = _coerce_bool(merged.get("auto_update"), DEFAULTS["auto_update"])
         merged["language"] = _normalize_language(merged.get("language"))
+
+        # Schema v3 fields
+        merged["operating_mode"] = _normalize_choice(merged.get("operating_mode"), _VALID_MODES, DEFAULTS["operating_mode"])
+        merged["live_preview_refine"] = _coerce_bool(merged.get("live_preview_refine"), DEFAULTS["live_preview_refine"])
+        merged["llm_backend"] = _normalize_choice(merged.get("llm_backend"), _VALID_BACKENDS, DEFAULTS["llm_backend"])
+        merged["llm_model"] = _normalize_choice(merged.get("llm_model"), _VALID_LLM_MODELS, DEFAULTS["llm_model"])
+        merged["llm_unload_policy"] = _normalize_choice(merged.get("llm_unload_policy"), _VALID_UNLOAD_POLICIES, DEFAULTS["llm_unload_policy"])
+        merged["gpu_vram_budget_mb"] = _coerce_int(merged.get("gpu_vram_budget_mb"), DEFAULTS["gpu_vram_budget_mb"], 512, 16384)
+        merged["gpu_util_threshold_pct"] = _coerce_int(merged.get("gpu_util_threshold_pct"), DEFAULTS["gpu_util_threshold_pct"], 25, 98)
+        merged["max_cpu_threads"] = _coerce_int(merged.get("max_cpu_threads"), DEFAULTS["max_cpu_threads"], 1, 32)
+        merged["allow_ai_on_battery"] = _coerce_bool(merged.get("allow_ai_on_battery"), DEFAULTS["allow_ai_on_battery"])
+        merged["battery_threshold_pct"] = _coerce_int(merged.get("battery_threshold_pct"), DEFAULTS["battery_threshold_pct"], 5, 90)
+        merged["disable_llm_on_battery_saver"] = _coerce_bool(merged.get("disable_llm_on_battery_saver"), DEFAULTS["disable_llm_on_battery_saver"])
+        merged["cpu_only_on_battery"] = _coerce_bool(merged.get("cpu_only_on_battery"), DEFAULTS["cpu_only_on_battery"])
+        merged["context_awareness_enabled"] = _coerce_bool(merged.get("context_awareness_enabled"), DEFAULTS["context_awareness_enabled"])
+        merged["offline_only"] = _coerce_bool(merged.get("offline_only"), DEFAULTS["offline_only"])
         merged["config_version"] = CONFIG_SCHEMA_VERSION
 
         # Preserve explicit model_paths dict if present in user settings
@@ -425,7 +473,7 @@ class SettingsManager:
             del merged["model_paths"]
 
         self._data = merged
-        if needs_v1_migration:
+        if needs_migration:
             report.migrated = True
             self.save()
 
@@ -458,9 +506,38 @@ class SettingsManager:
                 self._data["overlay_style"] = _normalize_overlay_style(value)
             elif key == "overlay_position":
                 self._data["overlay_position"] = _normalize_overlay_position(value)
+            elif key == "theme_mode":
+                self._data["theme_mode"] = _normalize_choice(value, _VALID_THEMES, DEFAULTS["theme_mode"])
             elif key == "language":
                 self._data["language"] = _normalize_language(value)
-            elif key in ("paste", "idle_unload", "show_overlay", "auto_update"):
+            elif key == "operating_mode":
+                self._data[key] = _normalize_choice(value, _VALID_MODES, DEFAULTS["operating_mode"])
+            elif key == "llm_backend":
+                self._data[key] = _normalize_choice(value, _VALID_BACKENDS, DEFAULTS["llm_backend"])
+            elif key == "llm_model":
+                self._data[key] = _normalize_choice(value, _VALID_LLM_MODELS, DEFAULTS["llm_model"])
+            elif key == "llm_unload_policy":
+                self._data[key] = _normalize_choice(value, _VALID_UNLOAD_POLICIES, DEFAULTS["llm_unload_policy"])
+            elif key == "gpu_vram_budget_mb":
+                self._data[key] = _coerce_int(value, DEFAULTS[key], 512, 16384)
+            elif key == "gpu_util_threshold_pct":
+                self._data[key] = _coerce_int(value, DEFAULTS[key], 25, 98)
+            elif key == "max_cpu_threads":
+                self._data[key] = _coerce_int(value, DEFAULTS[key], 1, 32)
+            elif key == "battery_threshold_pct":
+                self._data[key] = _coerce_int(value, DEFAULTS[key], 5, 90)
+            elif key in (
+                "paste",
+                "idle_unload",
+                "show_overlay",
+                "auto_update",
+                "live_preview_refine",
+                "allow_ai_on_battery",
+                "disable_llm_on_battery_saver",
+                "cpu_only_on_battery",
+                "context_awareness_enabled",
+                "offline_only",
+            ):
                 self._data[key] = _coerce_bool(value, bool(DEFAULTS.get(key, True)))
             elif key == "model":
                 model_val = str(value or "").strip()
@@ -507,12 +584,72 @@ class SettingsManager:
         return str(self._data.get("overlay_position", DEFAULTS["overlay_position"]))
 
     @property
+    def theme_mode(self) -> str:
+        return str(self._data.get("theme_mode", DEFAULTS["theme_mode"]))
+
+    @property
     def auto_update(self) -> bool:
         return bool(self._data.get("auto_update", True))
 
     @property
     def language(self) -> str:
         return str(self._data.get("language", "auto"))
+
+    @property
+    def operating_mode(self) -> str:
+        return str(self._data.get("operating_mode", DEFAULTS["operating_mode"]))
+
+    @property
+    def live_preview_refine(self) -> bool:
+        return bool(self._data.get("live_preview_refine", DEFAULTS["live_preview_refine"]))
+
+    @property
+    def llm_backend(self) -> str:
+        return str(self._data.get("llm_backend", DEFAULTS["llm_backend"]))
+
+    @property
+    def llm_model(self) -> str:
+        return str(self._data.get("llm_model", DEFAULTS["llm_model"]))
+
+    @property
+    def llm_unload_policy(self) -> str:
+        return str(self._data.get("llm_unload_policy", DEFAULTS["llm_unload_policy"]))
+
+    @property
+    def gpu_vram_budget_mb(self) -> int:
+        return int(self._data.get("gpu_vram_budget_mb", DEFAULTS["gpu_vram_budget_mb"]))
+
+    @property
+    def gpu_util_threshold_pct(self) -> int:
+        return int(self._data.get("gpu_util_threshold_pct", DEFAULTS["gpu_util_threshold_pct"]))
+
+    @property
+    def max_cpu_threads(self) -> int:
+        return int(self._data.get("max_cpu_threads", DEFAULTS["max_cpu_threads"]))
+
+    @property
+    def allow_ai_on_battery(self) -> bool:
+        return bool(self._data.get("allow_ai_on_battery", DEFAULTS["allow_ai_on_battery"]))
+
+    @property
+    def battery_threshold_pct(self) -> int:
+        return int(self._data.get("battery_threshold_pct", DEFAULTS["battery_threshold_pct"]))
+
+    @property
+    def disable_llm_on_battery_saver(self) -> bool:
+        return bool(self._data.get("disable_llm_on_battery_saver", DEFAULTS["disable_llm_on_battery_saver"]))
+
+    @property
+    def cpu_only_on_battery(self) -> bool:
+        return bool(self._data.get("cpu_only_on_battery", DEFAULTS["cpu_only_on_battery"]))
+
+    @property
+    def context_awareness_enabled(self) -> bool:
+        return bool(self._data.get("context_awareness_enabled", DEFAULTS["context_awareness_enabled"]))
+
+    @property
+    def offline_only(self) -> bool:
+        return bool(self._data.get("offline_only", DEFAULTS["offline_only"]))
 
     def get_animation_style_key(self) -> str:
         val = self.animation_style.lower()

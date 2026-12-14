@@ -9,15 +9,18 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
+    QProgressBar,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from rorishper.app.state_manager import STATE_LABELS
+from rorishper.constants import OPERATING_MODES
 from rorishper.ui.styles.theme import Palette, svg_icon, ui_font
 from rorishper.ui.widgets.animated_controls import (
     AnimatedButton,
+    SegmentedStyleSelector,
     ShortcutKeycapButton,
     StatusDot,
 )
@@ -78,8 +81,9 @@ class _AmbientStageFrame(QFrame):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
 
+        is_light = Palette.is_light()
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#11151F"))
+        painter.setBrush(QColor("#FFFFFF" if is_light else "#11151F"))
         painter.drawRoundedRect(rect, 18.0, 18.0)
 
         # Subtle radial ambient illumination centered behind visualizer
@@ -88,20 +92,21 @@ class _AmbientStageFrame(QFrame):
         radius = max(self.width(), self.height()) * 0.56
         grad = QRadialGradient(QPointF(cx, cy), radius)
         glow_col = QColor(self._current_color)
-        glow_col.setAlpha(int(round(255 * self._glow_strength)))
+        glow_col.setAlpha(int(round(255 * self._glow_strength * (0.65 if is_light else 1.0))))
         mid_col = QColor(self._current_color)
-        mid_col.setAlpha(int(round(255 * self._glow_strength * 0.25)))
+        mid_col.setAlpha(int(round(255 * self._glow_strength * (0.16 if is_light else 0.25))))
         grad.setColorAt(0.0, glow_col)
         grad.setColorAt(0.55, mid_col)
-        grad.setColorAt(1.0, QColor(17, 21, 31, 0))
+        grad.setColorAt(1.0, QColor(255, 255, 255, 0) if is_light else QColor(17, 21, 31, 0))
         painter.setBrush(grad)
         painter.drawRoundedRect(rect, 18.0, 18.0)
 
         # Restrained border blending subtly with state color
+        base_r, base_g, base_b = (224, 228, 240) if is_light else (30, 36, 54)
         border_col = QColor(
-            round(30 + (self._current_color.red() - 30) * self._glow_strength * 1.4),
-            round(36 + (self._current_color.green() - 36) * self._glow_strength * 1.4),
-            round(54 + (self._current_color.blue() - 54) * self._glow_strength * 1.4),
+            max(0, min(255, round(base_r + (self._current_color.red() - base_r) * self._glow_strength * 1.4))),
+            max(0, min(255, round(base_g + (self._current_color.green() - base_g) * self._glow_strength * 1.4))),
+            max(0, min(255, round(base_b + (self._current_color.blue() - base_b) * self._glow_strength * 1.4))),
         )
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(border_col, 1.0))
@@ -116,6 +121,8 @@ class HomePage(QWidget):
     reload_model_requested = Signal()
     preview_pill_requested = Signal()
     copy_transcript_requested = Signal()
+    operating_mode_changed = Signal(str)
+    theme_toggle_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -152,17 +159,41 @@ class HomePage(QWidget):
         title_col.addLayout(status_line)
         hdr_row.addLayout(title_col, 1)
 
+        self._theme_btn = AnimatedButton("Light Mode", variant="secondary")
+        self._theme_btn.setToolTip("Switch between Dark Mode and Light Mode")
+        self._theme_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._theme_btn.clicked.connect(self.theme_toggle_requested.emit)
+        hdr_row.addWidget(self._theme_btn, 0, Qt.AlignmentFlag.AlignTop)
+
         self._preview_btn = AnimatedButton("Preview Widget", variant="secondary", icon_name="eye")
         self._preview_btn.setToolTip("Preview floating recording widget")
+        self._preview_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._preview_btn.clicked.connect(self.preview_pill_requested.emit)
-        hdr_row.addWidget(self._preview_btn)
+        hdr_row.addWidget(self._preview_btn, 0, Qt.AlignmentFlag.AlignTop)
 
         self._reload_btn = AnimatedButton("Reload Model", variant="secondary", icon_name="reload")
         self._reload_btn.setToolTip("Reload active Whisper model")
+        self._reload_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._reload_btn.clicked.connect(self.reload_model_requested.emit)
-        hdr_row.addWidget(self._reload_btn)
+        hdr_row.addWidget(self._reload_btn, 0, Qt.AlignmentFlag.AlignTop)
 
         layout.addLayout(hdr_row)
+
+        self._download_progress = QProgressBar()
+        self._download_progress.setRange(0, 100)
+        self._download_progress.setVisible(False)
+        layout.addWidget(self._download_progress)
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(10)
+        mode_lbl = QLabel("MODE")
+        mode_lbl.setObjectName("SectionMicroLabel")
+        mode_row.addWidget(mode_lbl)
+        self.mode_selector = SegmentedStyleSelector(list(OPERATING_MODES), selected_value="instant")
+        self.mode_selector.selection_changed.connect(self.operating_mode_changed.emit)
+        mode_row.addWidget(self.mode_selector)
+        mode_row.addStretch()
+        layout.addLayout(mode_row)
 
         # 2. Recording Centerpiece Stage
         self._stage = _AmbientStageFrame()
@@ -196,10 +227,10 @@ class HomePage(QWidget):
         stage_layout.addSpacing(2)
         stage_layout.addLayout(shortcut_wrap)
 
-        hint_lbl = QLabel("Click shortcut to rebind")
-        hint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint_lbl.setStyleSheet("color: #666E85; font-size: 11px;")
-        stage_layout.addWidget(hint_lbl)
+        self._hint_lbl = QLabel("Click shortcut to rebind")
+        self._hint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._hint_lbl.setStyleSheet(f"color: {Palette.TEXT_MUTED}; font-size: 11px;")
+        stage_layout.addWidget(self._hint_lbl)
 
         layout.addWidget(self._stage)
 
@@ -294,16 +325,23 @@ class HomePage(QWidget):
         label = STATE_LABELS.get(state, "Ready")
         self._state_badge.setText(label)
         self._state_badge.setStyleSheet(
-            f"background-color: #181D2B; border: 1px solid #262E44; border-radius: 6px; "
+            f"background-color: {Palette.BG_CONTROL}; border: 1px solid {Palette.BORDER_CONTROL}; border-radius: 6px; "
             f"padding: 2px 8px; font-size: 11px; font-weight: 600; color: {color};"
         )
 
         headlines = {
             "ready": ("Hold to speak, release to transcribe", "Voice typing is ready across any focused Windows application."),
+            "initializing": ("Initializing AI engine…", "Preparing speech and refinement runtime."),
+            "downloading": ("Downloading AI assets…", "Fetching verified model files in the background."),
             "listening": ("Listening to microphone…", "Release your shortcut keys when you finish speaking."),
             "transcribing": ("Transcribing speech locally…", "Running Faster-Whisper inference on your machine."),
-            "loading": ("Loading Whisper model…", "Preparing weights and compute backend."),
-            "sleeping": ("Model sleeping to free memory", "Hold your shortcut anytime — Rorishper wakes automatically."),
+            "refining": ("Refining speech with local AI…", "Cleaning fillers, self-corrections, and formatting."),
+            "pasting": ("Inserting text…", "Pasting polished transcript into the active application."),
+            "resource_constrained": ("GPU busy, protecting active apps", "Using low-impact CPU fallback so background GPU workloads stay smooth."),
+            "cpu_fallback": ("Running on CPU fallback", "Operating with capped CPU threads."),
+            "unloading": ("Releasing model memory...", "Freeing GPU VRAM cleanly."),
+            "loading": ("Loading Whisper model...", "Preparing weights and compute backend."),
+            "sleeping": ("Model sleeping to free memory", "Hold your shortcut anytime, and Rorishper wakes automatically."),
             "error": ("Engine attention required", "Check status message or reload the Whisper model."),
         }
         hl, sub = headlines.get(state, headlines["ready"])
@@ -321,6 +359,37 @@ class HomePage(QWidget):
             "muted": Palette.TEXT_SECONDARY,
         }
         self._status_msg.setStyleSheet(f"color: {tone_colors.get(tone, Palette.TEXT_SECONDARY)}; font-size: 12px;")
+
+    def set_operating_mode(self, mode: str) -> None:
+        self.mode_selector.set_selected(mode)
+
+    def refresh_theme(self, theme_mode: str) -> None:
+        is_light = str(theme_mode).strip().lower() == "light"
+        self._theme_btn.setText("Dark Mode" if is_light else "Light Mode")
+        self._subheadline.setStyleSheet(f"color: {Palette.TEXT_SECONDARY}; font-size: 12px;")
+        self._hint_lbl.setStyleSheet(f"color: {Palette.TEXT_MUTED}; font-size: 11px;")
+        self._count_lbl.setStyleSheet(f"color: {Palette.TEXT_MUTED}; font-size: 11px;")
+        self._lang_pill.setStyleSheet(
+            f"background-color: {Palette.BG_CONTROL}; color: {Palette.ACCENT_PRIMARY}; "
+            f"border: 1px solid {Palette.BORDER_CONTROL}; border-radius: 5px; padding: 1px 7px; font-size: 10.5px; font-weight: 600;"
+        )
+        for chip in (self._chip_backend, self._chip_paste, self._chip_vram):
+            chip._text_label.setStyleSheet(f"color: {Palette.TEXT_SECONDARY}; font-size: 11.5px;")  # type: ignore[attr-defined]
+        self.update()
+
+    def set_download_progress(self, visible: bool, pct: int = 0) -> None:
+        self._download_progress.setVisible(visible)
+        if visible:
+            self._download_progress.setValue(max(0, min(100, pct)))
+
+    def set_live_preview(self, committed: str, provisional: str) -> None:
+        combined = " ".join(part for part in (committed.strip(), provisional.strip()) if part)
+        if combined:
+            self._transcript_edit.setPlainText(combined)
+            self._lang_pill.setText("Live Preview")
+            self._lang_pill.setVisible(True)
+            words = len(combined.split())
+            self._count_lbl.setText(f"{words} word{'s' if words != 1 else ''} · provisional")
 
     def set_transcript(self, text: str, detected_language: str = "") -> None:
         self._transcript_edit.setPlainText(text)

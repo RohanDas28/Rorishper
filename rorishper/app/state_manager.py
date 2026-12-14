@@ -10,19 +10,33 @@ from PySide6.QtCore import QObject, Signal
 class AppState(str, Enum):
     """Canonical runtime states for Rorishper."""
 
+    INITIALIZING = "initializing"
+    DOWNLOADING = "downloading"
     LOADING = "loading"
     READY = "ready"
     LISTENING = "listening"
     TRANSCRIBING = "transcribing"
+    REFINING = "refining"
+    PASTING = "pasting"
+    RESOURCE_CONSTRAINED = "resource_constrained"
+    CPU_FALLBACK = "cpu_fallback"
+    UNLOADING = "unloading"
     SLEEPING = "sleeping"
     ERROR = "error"
 
 
 STATE_LABELS: dict[str, str] = {
+    AppState.INITIALIZING.value: "Initializing Model",
+    AppState.DOWNLOADING.value: "Downloading Model",
     AppState.LOADING.value: "Loading Model",
     AppState.READY.value: "Ready",
     AppState.LISTENING.value: "Listening",
     AppState.TRANSCRIBING.value: "Transcribing",
+    AppState.REFINING.value: "Refining",
+    AppState.PASTING.value: "Pasting",
+    AppState.RESOURCE_CONSTRAINED.value: "Resource Constrained",
+    AppState.CPU_FALLBACK.value: "CPU Fallback",
+    AppState.UNLOADING.value: "Unloading Model",
     AppState.SLEEPING.value: "Sleeping",
     AppState.ERROR.value: "Error",
 }
