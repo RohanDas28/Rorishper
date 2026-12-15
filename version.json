@@ -1,6 +1,6 @@
 {
-  "version": "2.2.0",
+  "version": "2.2.1",
   "commit": "",
-  "release_date": "2026-12-14",
-  "description": "Rorishper 2.0: Smart Dictation, self-managed llama.cpp, Live Preview with Silero VAD, Premiere Pro GPU protection, battery-aware scheduling, and Personal Dictionary"
+  "release_date": "2026-12-15",
+  "description": "Zero-Git automatic GitHub updates, faster startup & GPU warmup, and thread-safety/resource fixes"
 }

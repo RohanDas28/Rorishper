@@ -44,6 +44,8 @@ class ResourceManager(QObject):
 
     policy_changed = Signal(object)  # ComputePolicy
     state_hint = Signal(str)
+    _sig_start_idle_timer = Signal(int)
+    _sig_stop_idle_timer = Signal()
 
     def __init__(
         self,
@@ -64,6 +66,8 @@ class ResourceManager(QObject):
         self._llm_idle_timer = QTimer(self)
         self._llm_idle_timer.setSingleShot(True)
         self._llm_idle_timer.timeout.connect(self.unload_llm)
+        self._sig_start_idle_timer.connect(self._llm_idle_timer.start)
+        self._sig_stop_idle_timer.connect(self._llm_idle_timer.stop)
 
         # Keep Rorishper as a low-priority background citizen on Windows
         set_process_priority(below_normal=True)
@@ -195,7 +199,7 @@ class ResourceManager(QObject):
         if self._settings.llm_unload_policy == "immediate" or policy.resource_constrained or not wants_llm:
             self.unload_llm()
         else:
-            self._llm_idle_timer.stop()
+            self._sig_stop_idle_timer.emit()
 
         self._transcription.set_compute_constraints(
             device_preference=policy.whisper_device,
@@ -232,18 +236,23 @@ class ResourceManager(QObject):
         """Prepare GPU/CPU for LLM refinement; unloads Whisper CUDA first when VRAM is constrained."""
         if not policy.llm_allowed:
             return "none"
-        self._llm_idle_timer.stop()
+        self._sig_stop_idle_timer.emit()
 
         if policy.llm_device == "cuda":
             model_meta = LLM_MODELS.get(self._settings.llm_model, {})
             llm_est = int(model_meta.get("est_vram_mb", 3200))
             gpu = self._gpu_monitor.query_status()
             if gpu.free_vram_mb < (llm_est + 768) and self._transcription.has_model() and self._transcription.get_device_used() == "cuda":
-                self._transcription.request_unload()
-                # Wait briefly (up to 1.5s) for worker to release CUDA memory
-                deadline = time.monotonic() + 1.5
-                while self._transcription.has_model() and time.monotonic() < deadline:
-                    time.sleep(0.05)
+                if not self._transcription.is_busy():
+                    self._transcription.request_unload()
+                    # Wait briefly (up to 1.5s) for worker to release CUDA memory
+                    deadline = time.monotonic() + 1.5
+                    while (
+                        self._transcription.has_model()
+                        and not self._cancelled.is_set()
+                        and time.monotonic() < deadline
+                    ):
+                        time.sleep(0.05)
         return policy.llm_device
 
     def on_refinement_finished(self, policy: ComputePolicy) -> None:
@@ -252,14 +261,14 @@ class ResourceManager(QObject):
         if unload_policy == "immediate" or policy.resource_constrained:
             self.unload_llm()
         elif unload_policy == "idle_60s":
-            self._llm_idle_timer.start(60_000)
+            self._sig_start_idle_timer.emit(60_000)
 
         # Under creative-app contention, don't keep Whisper resident either
         if policy.resource_constrained and self._transcription.has_model() and not self._transcription.is_busy():
             self._transcription.request_unload()
 
     def unload_llm(self) -> None:
-        self._llm_idle_timer.stop()
+        self._sig_stop_idle_timer.emit()
         with self._lock:
             backend = self._llm_backend
         if backend is not None:

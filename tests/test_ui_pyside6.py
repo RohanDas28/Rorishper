@@ -174,7 +174,7 @@ class PySide6UITests(unittest.TestCase):
             fake_trans = FakeTranscriptionService()
             with (
                 patch("rorishper.app.controller.TranscriptionService", return_value=fake_trans),
-                patch("rorishper.app.controller.UpdateService.check_updates_async"),
+                patch("rorishper.app.controller.AutoUpdaterService.check_and_stage_async"),
             ):
                 ctrl = AppController(app=self._app, instance_guard=None, settings_manager=mgr)
                 win = ctrl.window

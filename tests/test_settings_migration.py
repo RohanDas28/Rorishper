@@ -30,7 +30,6 @@ class SettingsMigrationTests(unittest.TestCase):
                 "idle_unload": False,
                 "show_overlay": True,
                 "animation_style": "Fluid Ribbon (Neon Wave)",
-                "auto_update": False,
                 "language": "auto",
                 "model_paths": {"small": "C:/custom/models/small"},
                 "custom_user_flag": "keep-me",
@@ -57,7 +56,6 @@ class SettingsMigrationTests(unittest.TestCase):
             self.assertEqual(mgr.animation_style, "Fluid Ribbon (Neon Wave)")
             self.assertEqual(mgr.overlay_style, "Aurora Pill")
             self.assertEqual(mgr.overlay_position, "bottom_center")
-            self.assertFalse(mgr.auto_update)
             self.assertEqual(mgr.language, "auto")
             self.assertEqual(mgr.model_paths, {"small": "C:/custom/models/small"})
             self.assertEqual(mgr.get("custom_user_flag"), "keep-me")

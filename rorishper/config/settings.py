@@ -366,8 +366,15 @@ _VALID_THEMES = {code for code, _ in THEME_MODES}
 def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp_path, path)
+    try:
+        tmp_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 @dataclass
@@ -448,7 +455,6 @@ class SettingsManager:
         merged["overlay_style"] = _normalize_overlay_style(merged.get("overlay_style"))
         merged["overlay_position"] = _normalize_overlay_position(merged.get("overlay_position"))
         merged["theme_mode"] = _normalize_choice(merged.get("theme_mode"), _VALID_THEMES, DEFAULTS["theme_mode"])
-        merged["auto_update"] = _coerce_bool(merged.get("auto_update"), DEFAULTS["auto_update"])
         merged["language"] = _normalize_language(merged.get("language"))
 
         # Schema v3 fields
@@ -530,7 +536,6 @@ class SettingsManager:
                 "paste",
                 "idle_unload",
                 "show_overlay",
-                "auto_update",
                 "live_preview_refine",
                 "allow_ai_on_battery",
                 "disable_llm_on_battery_saver",
@@ -586,10 +591,6 @@ class SettingsManager:
     @property
     def theme_mode(self) -> str:
         return str(self._data.get("theme_mode", DEFAULTS["theme_mode"]))
-
-    @property
-    def auto_update(self) -> bool:
-        return bool(self._data.get("auto_update", True))
 
     @property
     def language(self) -> str:

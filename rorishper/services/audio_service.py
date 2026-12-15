@@ -6,9 +6,18 @@ import threading
 from typing import Callable
 
 import numpy as np
-import sounddevice as sd
 
 from rorishper.constants import SAMPLE_RATE
+
+_sd = None
+
+
+def _get_sounddevice():
+    global _sd
+    if _sd is None:
+        import sounddevice as sd
+        _sd = sd
+    return _sd
 
 
 class AudioCaptureService:
@@ -19,9 +28,14 @@ class AudioCaptureService:
         self._lock = threading.Lock()
         self._recording = False
         self._parts: list[np.ndarray] = []
-        self._stream: sd.InputStream | None = None
+        self._stream = None
         self._latest_rms: float = 0.0
         self._chunk_callback: Callable[[np.ndarray], None] | None = None
+
+    @staticmethod
+    def prewarm() -> None:
+        """Import and initialize PortAudio/sounddevice off the UI thread."""
+        threading.Thread(target=_get_sounddevice, name="RorishperAudioPrewarm", daemon=True).start()
 
     def set_chunk_callback(self, callback: Callable[[np.ndarray], None] | None) -> None:
         with self._lock:
@@ -45,6 +59,7 @@ class AudioCaptureService:
             self._latest_rms = 0.0
 
         try:
+            sd = _get_sounddevice()
             stream = sd.InputStream(
                 samplerate=self.sample_rate,
                 channels=1,
@@ -112,6 +127,7 @@ class AudioCaptureService:
     def list_input_devices() -> list[dict]:
         """Inspect available input audio devices safely."""
         try:
+            sd = _get_sounddevice()
             devices = sd.query_devices()
             result = []
             for idx, dev in enumerate(devices):

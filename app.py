@@ -2,14 +2,14 @@
 Rorishper application entry point and dependency bootstrapper.
 
 Preserves compatibility with existing launcher scripts (run.bat, launch.vbs)
-and older updater restarts while ensuring PySide6 dependencies complete setup
-if a prior update's pip install timed out.
+while ensuring PySide6 and runtime dependencies are available.
 """
 
 from __future__ import annotations
 
 import ctypes
 import importlib
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -51,7 +51,8 @@ def _missing_core_modules() -> list[str]:
     missing: list[str] = []
     for mod in required:
         try:
-            importlib.import_module(mod)
+            if importlib.util.find_spec(mod) is None:
+                missing.append(mod)
         except Exception:
             missing.append(mod)
     return missing

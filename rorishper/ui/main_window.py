@@ -1,4 +1,4 @@
-"""Main application window with sidebar rail, animated page stack, update banner, and tray minimize."""
+"""Main application window with sidebar rail, animated page stack, and tray minimize."""
 
 from __future__ import annotations
 
@@ -21,9 +21,9 @@ from rorishper.ui.widgets.animated_stack import AnimatedStackedWidget
 
 
 class MainWindow(QMainWindow):
-    """Primary desktop window hosting sidebar navigation, workspace pages, and update banner."""
+    """Primary desktop window hosting sidebar navigation and workspace pages."""
 
-    update_banner_action = Signal()
+    update_restart_requested = Signal()
     closing_to_quit = Signal()
 
     def __init__(
@@ -66,7 +66,7 @@ class MainWindow(QMainWindow):
         bw_layout.setContentsMargins(24, 14, 24, 0)
         bw_layout.setSpacing(0)
         self.update_banner = UpdateBanner()
-        self.update_banner.action_triggered.connect(self.update_banner_action.emit)
+        self.update_banner.action_triggered.connect(self.update_restart_requested.emit)
         bw_layout.addWidget(self.update_banner)
         ws_layout.addWidget(banner_wrap)
 

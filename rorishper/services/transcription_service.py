@@ -14,23 +14,65 @@ from PySide6.QtCore import QObject, Signal
 from rorishper.constants import DEFAULTS, SAMPLE_RATE
 from rorishper.platform.win32 import register_cuda_dll_dirs
 
-register_cuda_dll_dirs()
+_import_lock = threading.Lock()
+_WhisperModel = None
+_download_model = None
+_ct2 = None
+_ct2_loaded = False
+_fw_utils = None
+_hf_hub = None
+_tqdm_base = None
+_hf_loaded = False
 
-from faster_whisper import WhisperModel, download_model
 
-try:
-    import ctranslate2 as _ct2
-except Exception:
-    _ct2 = None
+def _ensure_whisper_imports():
+    global _WhisperModel, _download_model
+    if _WhisperModel is not None:
+        return _WhisperModel, _download_model
+    with _import_lock:
+        if _WhisperModel is None:
+            register_cuda_dll_dirs()
+            from faster_whisper import WhisperModel, download_model
+            _WhisperModel = WhisperModel
+            _download_model = download_model
+    return _WhisperModel, _download_model
 
-try:
-    import faster_whisper.utils as _fw_utils
-    import huggingface_hub as _hf_hub
-    from tqdm import tqdm as _tqdm_base
-except Exception:
-    _fw_utils = None
-    _hf_hub = None
-    _tqdm_base = None
+
+def _ensure_ct2():
+    global _ct2, _ct2_loaded
+    if _ct2_loaded:
+        return _ct2
+    with _import_lock:
+        if not _ct2_loaded:
+            register_cuda_dll_dirs()
+            try:
+                import ctranslate2 as ct2
+                _ct2 = ct2
+            except Exception:
+                _ct2 = None
+            _ct2_loaded = True
+    return _ct2
+
+
+def _ensure_hf_imports():
+    global _fw_utils, _hf_hub, _tqdm_base, _hf_loaded
+    if _hf_loaded:
+        return _fw_utils, _hf_hub, _tqdm_base
+    with _import_lock:
+        if not _hf_loaded:
+            try:
+                import faster_whisper.utils as fw_utils
+                import huggingface_hub as hf_hub
+                from tqdm import tqdm as tqdm_base
+                _fw_utils = fw_utils
+                _hf_hub = hf_hub
+                _tqdm_base = tqdm_base
+            except Exception:
+                _fw_utils = None
+                _hf_hub = None
+                _tqdm_base = None
+            _hf_loaded = True
+    return _fw_utils, _hf_hub, _tqdm_base
 
 
 class TranscriptionService(QObject):
@@ -104,18 +146,20 @@ class TranscriptionService(QObject):
 
     @staticmethod
     def is_cuda_available() -> bool:
-        if _ct2 is None:
+        ct2 = _ensure_ct2()
+        if ct2 is None:
             return False
         try:
-            return int(_ct2.get_cuda_device_count()) > 0
+            return int(ct2.get_cuda_device_count()) > 0
         except Exception:
             return False
 
     @staticmethod
     def get_cache_root() -> str:
-        if _hf_hub is not None:
+        _, hf_hub, _ = _ensure_hf_imports()
+        if hf_hub is not None:
             try:
-                return str(getattr(_hf_hub.constants, "HF_HUB_CACHE", Path.home() / ".cache" / "huggingface" / "hub"))
+                return str(getattr(hf_hub.constants, "HF_HUB_CACHE", Path.home() / ".cache" / "huggingface" / "hub"))
             except Exception:
                 pass
         return str(Path.home() / ".cache" / "huggingface" / "hub")
@@ -240,6 +284,7 @@ class TranscriptionService(QObject):
                 self._model_paths[model_name] = str(candidate)
             return str(candidate)
 
+        _, download_model = _ensure_whisper_imports()
         try:
             path = download_model(model_name, local_files_only=True)
             with self._state_lock:
@@ -251,13 +296,14 @@ class TranscriptionService(QObject):
         self.status_changed.emit(f"Downloading {model_name} model (first time)…", "warning")
         self.overlay_status.emit(f"Downloading {model_name}…", "loading")
 
-        if _hf_hub is not None and _fw_utils is not None and _tqdm_base is not None:
-            repo_id = model_name if "/" in model_name else _fw_utils._MODELS.get(model_name)
+        fw_utils, hf_hub, tqdm_base = _ensure_hf_imports()
+        if hf_hub is not None and fw_utils is not None and tqdm_base is not None:
+            repo_id = model_name if "/" in model_name else fw_utils._MODELS.get(model_name)
             if repo_id:
                 service = self
                 last_emit = [0.0]
 
-                class _ProgressTqdm(_tqdm_base):
+                class _ProgressTqdm(tqdm_base):
                     def __init__(self, *args, **kwargs):
                         kwargs["disable"] = True
                         super().__init__(*args, **kwargs)
@@ -289,7 +335,7 @@ class TranscriptionService(QObject):
                         "tokenizer.json",
                         "vocabulary.*",
                     ]
-                    path = _hf_hub.snapshot_download(
+                    path = hf_hub.snapshot_download(
                         repo_id,
                         local_files_only=False,
                         allow_patterns=allow_patterns,
@@ -315,20 +361,12 @@ class TranscriptionService(QObject):
             pref = self._device_preference
             cpu_threads = self._cpu_threads
 
+        WhisperModel, _ = _ensure_whisper_imports()
         gpu_err_msg = None
         if pref != "cpu":
             self.status_changed.emit(f"Loading {model_name} on GPU…", "warning")
             try:
                 model = WhisperModel(local_path, device="cuda", compute_type="float16", local_files_only=True)
-                if not self._cublas_warmed_up:
-                    warmup, _ = model.transcribe(
-                        np.zeros(SAMPLE_RATE, dtype=np.float32),
-                        language="en",
-                        vad_filter=False,
-                        beam_size=1,
-                    )
-                    list(warmup)
-                    self._cublas_warmed_up = True
                 return model, "cuda", None
             except Exception as gpu_error:
                 gpu_err_msg = str(gpu_error)
@@ -358,6 +396,9 @@ class TranscriptionService(QObject):
 
             model, device, fallback_reason = self._load_model_with_fallback(model_name, generation)
             if model is None or device is None:
+                with self._state_lock:
+                    if generation == self._desired_generation:
+                        self._loading_model_name = None
                 return
 
             with self._state_lock:
@@ -369,8 +410,11 @@ class TranscriptionService(QObject):
                 self._loaded_model_name = model_name
                 self._device_used = device
                 self._loading_model_name = None
+                needs_warmup = (device == "cuda" and not self._cublas_warmed_up)
 
             self.model_loaded.emit(model_name, device, fallback_reason or "")
+            if needs_warmup:
+                self._cmd_queue.put(("warmup", generation))
         except Exception as exc:
             with self._state_lock:
                 if generation == self._desired_generation:
@@ -379,6 +423,30 @@ class TranscriptionService(QObject):
                     self._device_used = None
                     self._loading_model_name = None
             self.model_error.emit(str(exc))
+
+    def _handle_warmup(self, generation: int) -> None:
+        with self._state_lock:
+            if (
+                self._cublas_warmed_up
+                or generation != self._desired_generation
+                or self._model is None
+                or self._device_used != "cuda"
+                or self._pending_transcriptions > 0
+            ):
+                return
+            model = self._model
+        try:
+            warmup, _ = model.transcribe(
+                np.zeros(SAMPLE_RATE // 4, dtype=np.float32),
+                language="en",
+                vad_filter=False,
+                beam_size=1,
+            )
+            list(warmup)
+            with self._state_lock:
+                self._cublas_warmed_up = True
+        except Exception:
+            pass
 
     def _ensure_model_for_transcription(self, fallback_model_name: str) -> tuple[object | None, str | None]:
         with self._state_lock:
@@ -447,6 +515,11 @@ class TranscriptionService(QObject):
                         cpu_threads = self._cpu_threads
                     if local_path:
                         self.status_changed.emit("GPU error — retrying on CPU…", "warning")
+                        with self._state_lock:
+                            self._model = None
+                        del model
+                        gc.collect()
+                        WhisperModel, _ = _ensure_whisper_imports()
                         cpu_model = WhisperModel(
                             local_path,
                             device="cpu",
@@ -458,6 +531,7 @@ class TranscriptionService(QObject):
                             self._model = cpu_model
                             self._device_used = "cpu"
                         device = "cpu"
+                        self.model_loaded.emit(target, "cpu", str(runtime_err))
                         segments, info = cpu_model.transcribe(audio, **transcribe_kwargs)
                         result = "".join(segment.text for segment in segments).strip()
                     else:
@@ -527,3 +601,5 @@ class TranscriptionService(QObject):
                 )
             elif kind == "unload":
                 self._handle_unload()
+            elif kind == "warmup":
+                self._handle_warmup(cmd[1])

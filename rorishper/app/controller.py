@@ -1,4 +1,4 @@
-"""Central application controller coordinating services, runtime state, UI, overlay, tray, and updates."""
+"""Central application controller coordinating services, runtime state, UI, overlay, and tray."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from rorishper.config.settings import SettingsManager
 from rorishper.constants import DEFAULT_HOTKEY, IDLE_UNLOAD_SECONDS, LLM_MODELS
 from rorishper.platform.win32 import SingleInstanceGuard, apply_dark_rounded_window, get_foreground_app_info
 from rorishper.services.audio_service import AudioCaptureService
+from rorishper.services.auto_updater import AutoUpdaterService, launch_apply_and_restart
 from rorishper.services.hotkey_service import HotkeyService
 from rorishper.services.llm_backends import (
     CloudOpenAICompatBackend,
@@ -27,14 +28,13 @@ from rorishper.services.resource_manager import ComputePolicy, ResourceManager
 from rorishper.services.runtime_downloader import RuntimeDownloader
 from rorishper.services.transcription_service import TranscriptionService
 from rorishper.services.tray_service import TrayService
-from rorishper.services.update_service import UpdateService
 from rorishper.ui.main_window import MainWindow
 from rorishper.ui.pages.history_page import TranscriptEntry
 from rorishper.ui.styles.theme import load_stylesheet, set_theme_mode
 from rorishper.ui.widgets.animated_controls import ConfirmDialog
 from rorishper.ui.widgets.dictionary_dialog import DictionaryDialog
 from rorishper.ui.widgets.floating_overlay import FloatingOverlay
-import updater
+from rorishper.version import load_version_info
 
 
 class AppController(QObject):
@@ -104,22 +104,20 @@ class AppController(QObject):
             set_suppress_fn=self._set_hotkey_suppressed,
             parent=self,
         )
-        self.update_service = UpdateService(self)
         self.tray = TrayService(self)
+        self.auto_updater = AutoUpdaterService(self)
         self.overlay = FloatingOverlay()
         self.overlay.set_overlay_style(self.settings.get_overlay_style_key())
         self.overlay.set_overlay_position(self.settings.overlay_position)
         self._preview_timers: list[QTimer] = []
 
-        self._version_info = self.update_service.get_local_version_info()
-        self._cuda_available = self.transcription.is_cuda_available()
+        self._version_info = load_version_info()
+        self._cuda_available = False
         self._last_activity = time.monotonic()
         self._was_sleeping = False
         self._last_transcript = ""
         self._shutting_down = False
-        self._pending_update_info: dict | None = None
         self._staged_update: dict | None = None
-        self._banner_mode = "none"  # "none" | "available" | "restart" | "error"
 
         models = self.settings.available_models(self.settings.model)
         self.window = MainWindow(
@@ -150,28 +148,19 @@ class AppController(QObject):
         if self._instance_guard is not None:
             self._wake_timer.start()
 
-        # Verify launch health for staged updates and surface any post-update/rollback notice
-        updater.confirm_launch_success()
-        notice = updater.consume_post_update_notice()
-        if notice:
-            kind = notice.get("kind", "info")
-            msg = notice.get("message", "")
-            if kind == "rollback" or kind == "error":
-                self._banner_mode = "error"
-                self.window.update_banner.show_banner(
-                    "Update rolled back safely",
-                    msg,
-                    action_text="Dismiss",
-                    allow_dismiss=True,
-                )
-            elif msg:
-                self.state_mgr.set_status(msg, "success")
-
-        # Initial model load, automatic Smart Dictation setup, & optional background update check
-        self.transcription.request_load(self.settings.model, force=True)
+        # Staggered background initialization: show window first, then warm up GPU, audio & assets
+        QTimer.singleShot(0, self._start_background_warmup)
         QTimer.singleShot(400, self._ensure_smart_assets_if_needed)
-        if self.settings.auto_update:
-            QTimer.singleShot(3500, lambda: self.update_service.check_updates_async(manual=False))
+        if not self.settings.offline_only:
+            QTimer.singleShot(1500, self.auto_updater.check_and_stage_async)
+
+    def _start_background_warmup(self) -> None:
+        if self._shutting_down:
+            return
+        self.audio.prewarm()
+        self._cuda_available = self.transcription.is_cuda_available()
+        self._refresh_telemetry()
+        self.transcription.request_load(self.settings.model, force=True)
 
     def _set_hotkey_suppressed(self, suppressed: bool) -> None:
         self.hotkey.suppress_shortcut = suppressed
@@ -244,11 +233,6 @@ class AppController(QObject):
         sp.overlay_toggled.connect(self._on_overlay_toggled)
         sp.preview_pill_requested.connect(self.preview_indicator_pill)
         sp.idle_unload_toggled.connect(self._on_idle_unload_toggled)
-        sp.auto_update_toggled.connect(self._on_auto_update_toggled)
-        sp.check_updates_requested.connect(self._on_manual_check_updates)
-        sp.apply_update_requested.connect(self._on_apply_update_requested)
-        sp.restart_app_requested.connect(self._on_restart_for_update)
-        sp.rollback_requested.connect(self._on_rollback_requested)
 
         # Settings page — Rorishper 2.0 AI, Resource, Battery & Dictionary
         sp.operating_mode_changed.connect(self._on_operating_mode_changed)
@@ -268,18 +252,11 @@ class AppController(QObject):
         sp.context_awareness_toggled.connect(lambda v: self.settings.update(context_awareness_enabled=v))
         sp.offline_only_toggled.connect(lambda v: self.settings.update(offline_only=v))
         sp.open_dictionary_requested.connect(self._open_dictionary_dialog)
-        sp.recommended_performance_requested.connect(
-            lambda: self.state_mgr.set_status("Applied recommended performance and power settings", "success")
-        )
+        sp.recommended_performance_requested.connect(self._apply_recommended_performance)
 
-        # Update banner & update service
-        self.window.update_banner_action.connect(self._on_banner_action)
-        self.update_service.check_finished.connect(self._on_update_check_finished)
-        self.update_service.progress_changed.connect(self._on_update_progress)
-        self.update_service.stage_finished.connect(self._on_update_stage_finished)
-        self.update_service.rollback_finished.connect(self._on_rollback_finished)
-
-        # Window quit & app exit
+        # Auto-updater & window quit
+        self.auto_updater.update_ready.connect(self._on_auto_update_ready)
+        self.window.update_restart_requested.connect(self._on_restart_for_update)
         self.window.closing_to_quit.connect(self.shutdown)
         self.app.aboutToQuit.connect(self.shutdown)
 
@@ -294,14 +271,6 @@ class AppController(QObject):
         self.window.home_page.refresh_theme(self.settings.theme_mode)
         self._refresh_llm_status()
         self._refresh_telemetry()
-
-        ver = self._version_info.get("version", __version__)
-        commit = str(self._version_info.get("commit", ""))[:7]
-        ver_text = f"Installed: v{ver} ({commit})" if commit else f"Installed: v{ver}"
-        self.window.settings_page.set_update_state(
-            ver_text,
-            rollback_available=self.update_service.has_backup(),
-        )
 
     def _tray_status_text(self) -> str:
         dev = self.transcription.get_device_used()
@@ -607,6 +576,8 @@ class AppController(QObject):
             self.refinement.refine_async(result, detected, policy, app_info)
             return
 
+        self._pending_transcribe_meta.clear()
+
         app_profile = (
             detect_app_profile(app_info.get("process_name", ""), app_info.get("window_title", ""))
             if self.settings.context_awareness_enabled and app_info
@@ -670,7 +641,8 @@ class AppController(QObject):
             self.state_mgr.set_state("transcribing")
         else:
             suffix = " · AI Refined" if was_refined else ""
-            self.state_mgr.set_status(f"{detected} detected · {dev_name}{suffix} · Ready", "success")
+            lang_part = f"{detected} detected · " if detected else ""
+            self.state_mgr.set_status(f"{lang_part}{dev_name}{suffix} · Ready", "success")
             self.state_mgr.set_state("ready")
             self._show_overlay_if_enabled("Done", mode="done", auto_hide_ms=650)
 
@@ -793,8 +765,19 @@ class AppController(QObject):
         self.settings.update(idle_unload=checked)
         self._refresh_telemetry()
 
-    def _on_auto_update_toggled(self, checked: bool) -> None:
-        self.settings.update(auto_update=checked)
+    def _apply_recommended_performance(self) -> None:
+        self.settings.update(
+            gpu_vram_budget_mb=3584,
+            gpu_util_threshold_pct=75,
+            max_cpu_threads=4,
+            idle_unload=True,
+            allow_ai_on_battery=False,
+            battery_threshold_pct=25,
+            disable_llm_on_battery_saver=True,
+            cpu_only_on_battery=False,
+        )
+        self._refresh_telemetry()
+        self.state_mgr.set_status("Applied recommended performance and power settings", "success")
 
     # ------------------------------------------------------------------
     # Rorishper 2.0 Mode, Local LLM & Dictionary Actions
@@ -926,175 +909,48 @@ class AppController(QObject):
         dlg.exec()
 
     # ------------------------------------------------------------------
-    # Updates & Rollback
+    # Auto-Update
     # ------------------------------------------------------------------
-    def _on_manual_check_updates(self) -> None:
-        self.window.settings_page.set_update_checking(True)
-        self.update_service.check_updates_async(manual=True)
-
-    def _on_update_check_finished(self, has_update: bool, info: object, msg: str, is_manual: bool) -> None:
-        self.window.settings_page.set_update_checking(False)
-        if has_update and isinstance(info, dict):
-            self._pending_update_info = info
-            ver = info.get("remote_version") or ""
-            commit = info.get("remote_commit") or ""
-            ver_tag = f"v{ver} ({commit})" if ver and commit else (f"v{ver}" if ver else commit)
-            desc = info.get("remote_description") or ""
-            self.window.settings_page.set_update_state(
-                f"Update available: {ver_tag}" if ver_tag else "Update available",
-                detail_text=desc,
-                action_mode="install",
-                tone="accent",
-                rollback_available=self.update_service.has_backup(),
-            )
-            self._banner_mode = "available"
-            self.window.update_banner.show_banner(
-                f"New version available ({ver_tag})" if ver_tag else "New version available",
-                desc,
-                action_text="Update Now",
-                allow_dismiss=True,
-            )
-        else:
-            ver = self._version_info.get("version", __version__)
-            commit = str(self._version_info.get("commit", ""))[:7]
-            if is_manual:
-                self.window.settings_page.set_update_state(
-                    msg,
-                    detail_text=f"Installed: v{ver}" + (f" ({commit})" if commit else ""),
-                    action_mode="none",
-                    tone="success" if "up to date" in msg.lower() else "muted",
-                    rollback_available=self.update_service.has_backup(),
-                )
-
-    def _on_apply_update_requested(self) -> None:
-        if not self._pending_update_info or self.update_service.is_busy():
+    def _on_auto_update_ready(self, staged_info: object) -> None:
+        if self._shutting_down or not isinstance(staged_info, dict):
             return
-        self._banner_mode = "installing"
-        self.window.update_banner.show_banner(
-            "Downloading & verifying update…",
-            "Preparing staged installation; your settings and models stay safe.",
-            action_text=None,
-            show_progress=True,
-            progress_pct=0,
-            allow_dismiss=False,
-        )
-        self.window.settings_page.set_update_state(
-            "Downloading update…",
-            progress_visible=True,
-            progress_pct=0,
-            tone="warning",
-            rollback_available=self.update_service.has_backup(),
-        )
-        self.update_service.stage_update_async(self._pending_update_info)
+        self._staged_update = staged_info
+        ver = str(staged_info.get("version") or "").strip()
+        commit = str(staged_info.get("commit") or "").strip()
+        ver_tag = f"v{ver} ({commit})" if ver and commit else (f"v{ver}" if ver else commit)
+        desc = str(staged_info.get("description") or "").strip()
 
-    def _on_update_progress(self, _stage: str, pct: int, message: str) -> None:
-        self.window.update_banner.show_banner(
-            "Installing update…",
-            message,
-            action_text=None,
-            show_progress=True,
-            progress_pct=pct,
-            allow_dismiss=False,
-        )
-        self.window.settings_page.set_update_state(
-            message,
-            progress_visible=True,
-            progress_pct=pct,
-            tone="warning",
-            rollback_available=self.update_service.has_backup(),
-        )
+        title = f"Update ready ({ver_tag})" if ver_tag else "Update ready"
+        subtitle = desc or "Restart Rorishper to apply the latest version."
+        self.window.update_banner.show_ready(title, subtitle)
 
-    def _on_update_stage_finished(self, success: bool, staged_data: object, msg: str) -> None:
-        if success and isinstance(staged_data, dict):
-            self._staged_update = staged_data
-            self._banner_mode = "restart"
-            self.window.update_banner.show_banner(
-                "Update verified and ready to install",
-                "Restart Rorishper to swap files cleanly and verify launch.",
-                action_text="Restart Now",
-                show_progress=False,
-                allow_dismiss=True,
+        if not self.audio.is_recording and not self.transcription.is_busy():
+            dlg = ConfirmDialog(
+                f"Update Available ({ver_tag})" if ver_tag else "Update Available",
+                "A new version of Rorishper has been downloaded from GitHub and is ready to install.\n\n"
+                "Restart now to apply the update? Your settings and downloaded models will be preserved.",
+                confirm_text="Restart Now",
+                cancel_text="Later",
+                danger=False,
+                parent=self.window,
             )
-            self.window.settings_page.set_update_state(
-                "Update staged · restart required to apply",
-                detail_text="Previous version will be backed up automatically before applying.",
-                action_mode="restart",
-                progress_visible=False,
-                tone="success",
-                rollback_available=self.update_service.has_backup(),
-            )
-        else:
-            self._banner_mode = "error"
-            self.window.update_banner.show_banner(
-                "Update could not be prepared",
-                msg,
-                action_text="Retry",
-                show_progress=False,
-                allow_dismiss=True,
-            )
-            self.window.settings_page.set_update_state(
-                f"Update failed: {msg}",
-                action_mode="install" if self._pending_update_info else "none",
-                progress_visible=False,
-                tone="error",
-                rollback_available=self.update_service.has_backup(),
-            )
-
-    def _on_banner_action(self) -> None:
-        if self._banner_mode in ("available", "error") and self._pending_update_info:
-            self._on_apply_update_requested()
-        elif self._banner_mode == "restart":
-            self._on_restart_for_update()
-        else:
-            self.window.update_banner.hide_banner()
+            if dlg.exec() == ConfirmDialog.DialogCode.Accepted:
+                self._on_restart_for_update()
 
     def _on_restart_for_update(self) -> None:
         if not self._staged_update:
             return
-        ok, err = self.update_service.apply_staged_and_restart(
+        ok, err = launch_apply_and_restart(
             self._staged_update,
             on_before_quit=self._prepare_for_restart_exit,
         )
         if not ok:
-            self._banner_mode = "error"
-            self.window.update_banner.show_banner(
-                "Could not launch update installer",
-                err,
-                action_text="Dismiss",
-                allow_dismiss=True,
-            )
-
-    def _on_rollback_requested(self) -> None:
-        dlg = ConfirmDialog(
-            "Restore Previous Version?",
-            "Rorishper will restore the backed-up application files while keeping your settings.json and downloaded Whisper models intact, then restart.",
-            confirm_text="Restore & Restart",
-            cancel_text="Cancel",
-            danger=True,
-            parent=self.window,
-        )
-        if dlg.exec() == ConfirmDialog.DialogCode.Accepted:
-            self.window.settings_page.set_update_state(
-                "Restoring previous version…",
-                progress_visible=True,
-                progress_pct=-1,
-                tone="warning",
-            )
-            self.update_service.rollback_async()
-
-    def _on_rollback_finished(self, ok: bool, msg: str) -> None:
-        if ok:
-            updater.restart_application(on_before_quit=self._prepare_for_restart_exit)
-        else:
-            self.window.settings_page.set_update_state(
-                f"Rollback error: {msg}",
-                tone="error",
-                rollback_available=self.update_service.has_backup(),
-            )
+            self.state_mgr.set_status(f"Could not restart for update: {err}", "error")
 
     def _prepare_for_restart_exit(self) -> None:
         self.window.prepare_force_quit()
         self.shutdown()
+        self.app.quit()
 
     # ------------------------------------------------------------------
     # Idle / Wake / Shutdown

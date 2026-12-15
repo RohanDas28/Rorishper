@@ -661,7 +661,7 @@ class StatusDot(QWidget):
 
 
 class UpdateBanner(QFrame):
-    """Animated non-intrusive top update notification bar with progress and action controls."""
+    """Non-intrusive top update-ready bar with Restart Now and Later controls."""
 
     action_triggered = Signal()
     dismissed = Signal()
@@ -675,16 +675,14 @@ class UpdateBanner(QFrame):
 
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(14, 10, 14, 10)
-        root_layout.setSpacing(7)
+        root_layout.setSpacing(6)
 
         top_row = QHBoxLayout()
         top_row.setSpacing(10)
 
-        self._icon_label = QLabel()
-        self._icon_label.setPixmap(
-            svg_icon("download", Palette.ACCENT_LAVENDER, 16).pixmap(16, 16)
-        )
-        top_row.addWidget(self._icon_label)
+        icon_lbl = QLabel()
+        icon_lbl.setPixmap(svg_icon("download", Palette.ACCENT_LAVENDER, 16).pixmap(16, 16))
+        top_row.addWidget(icon_lbl)
 
         text_col = QVBoxLayout()
         text_col.setSpacing(1)
@@ -697,7 +695,7 @@ class UpdateBanner(QFrame):
         text_col.addWidget(self._subtitle_label)
         top_row.addLayout(text_col, 1)
 
-        self._action_btn = AnimatedButton("Update Now", variant="primary")
+        self._action_btn = AnimatedButton("Restart Now", variant="primary")
         self._action_btn.setFixedHeight(29)
         self._action_btn.clicked.connect(self.action_triggered.emit)
         top_row.addWidget(self._action_btn)
@@ -710,49 +708,18 @@ class UpdateBanner(QFrame):
 
         root_layout.addLayout(top_row)
 
-        self._progress = QProgressBar()
-        self._progress.setRange(0, 100)
-        self._progress.setVisible(False)
-        root_layout.addWidget(self._progress)
-
         self._height_anim = QPropertyAnimation(self, b"maximumHeight", self)
         self._height_anim.setDuration(210)
         self._height_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._height_anim.finished.connect(self._on_anim_done)
 
-    def show_banner(
-        self,
-        title: str,
-        subtitle: str = "",
-        action_text: str | None = "Update Now",
-        show_progress: bool = False,
-        progress_pct: int = 0,
-        allow_dismiss: bool = True,
-        action_enabled: bool = True,
-    ) -> None:
+    def show_ready(self, title: str, subtitle: str = "") -> None:
         self._title_label.setText(title)
         self._subtitle_label.setText(subtitle)
         self._subtitle_label.setVisible(bool(subtitle))
-
-        if action_text:
-            self._action_btn.setText(action_text)
-            self._action_btn.setVisible(True)
-            self._action_btn.setEnabled(action_enabled)
-        else:
-            self._action_btn.setVisible(False)
-
-        self._dismiss_btn.setVisible(allow_dismiss)
-        self._progress.setVisible(show_progress)
-        if show_progress:
-            if progress_pct < 0:
-                self._progress.setRange(0, 0)
-            else:
-                self._progress.setRange(0, 100)
-                self._progress.setValue(progress_pct)
-
         self.setVisible(True)
         self.layout().activate()
-        needed = max(56, self.sizeHint().height() + 4)
+        needed = max(54, self.sizeHint().height() + 4)
         self._target_height = needed
         if self.maximumHeight() != needed:
             self._height_anim.stop()

@@ -1,4 +1,4 @@
-"""Categorized tabbed Settings page: General, AI & Dictionary, Performance & Power, Appearance, Updates."""
+"""Categorized tabbed Settings page: General, AI & Dictionary, Performance & Power, Appearance."""
 
 from __future__ import annotations
 
@@ -134,11 +134,6 @@ class SettingsPage(QWidget):
     overlay_toggled = Signal(bool)
     preview_pill_requested = Signal()
     idle_unload_toggled = Signal(bool)
-    auto_update_toggled = Signal(bool)
-    check_updates_requested = Signal()
-    apply_update_requested = Signal()
-    restart_app_requested = Signal()
-    rollback_requested = Signal()
 
     operating_mode_changed = Signal(str)
     live_preview_refine_toggled = Signal(bool)
@@ -162,7 +157,6 @@ class SettingsPage(QWidget):
 
     def __init__(self, models: list[str], settings_dict: dict, version_info: dict, parent: QWidget | None = None):
         super().__init__(parent)
-        self._update_action_mode = "none"
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 18, 16, 16)
@@ -172,7 +166,7 @@ class SettingsPage(QWidget):
         hdr.setSpacing(2)
         title = QLabel("Settings")
         title.setObjectName("PageTitle")
-        sub = QLabel("Configure speech recognition, AI refinement, power limits, appearance, and updates")
+        sub = QLabel("Configure speech recognition, AI refinement, power limits, and appearance")
         sub.setObjectName("PageSubtitle")
         hdr.addWidget(title)
         hdr.addWidget(sub)
@@ -183,7 +177,6 @@ class SettingsPage(QWidget):
             ("ai", "AI & Dictionary"),
             ("performance", "Performance & Power"),
             ("appearance", "Appearance"),
-            ("updates", "Updates"),
         ]
         self._tab_selector = SegmentedStyleSelector(tab_items, selected_value="general")
         self._tab_selector.selection_changed.connect(self._on_tab_selected)
@@ -611,75 +604,6 @@ class SettingsPage(QWidget):
         )
         self._tab_indices["appearance"] = self._tabs.addWidget(_wrap_tab_page([sec_app]))
 
-        # ------------------------------------------------------------------
-        # Tab 5: Updates
-        # ------------------------------------------------------------------
-        sec_upd = _SettingsSection(
-            "Updates",
-            "Automatic release checks, staged installation, and rollback recovery",
-        )
-        self.auto_update_switch = AnimatedToggleSwitch(checked=bool(settings_dict.get("auto_update", True)))
-        self.auto_update_switch.toggled.connect(self.auto_update_toggled.emit)
-        sec_upd.add_row(
-            "Automatically Check for Updates",
-            "Checks GitHub silently on startup without interrupting active dictation.",
-            self.auto_update_switch,
-            add_divider=True,
-        )
-
-        upd_ctrl = QWidget()
-        uc_layout = QHBoxLayout(upd_ctrl)
-        uc_layout.setContentsMargins(0, 0, 0, 0)
-        uc_layout.setSpacing(8)
-
-        self.rollback_btn = AnimatedButton("Restore Previous", variant="danger")
-        self.rollback_btn.setVisible(False)
-        self.rollback_btn.setToolTip("Restore the previous application version backup")
-        self.rollback_btn.clicked.connect(self.rollback_requested.emit)
-        uc_layout.addWidget(self.rollback_btn)
-
-        self.check_update_btn = AnimatedButton("Check for Updates", variant="secondary", icon_name="download")
-        self.check_update_btn.clicked.connect(self.check_updates_requested.emit)
-        uc_layout.addWidget(self.check_update_btn)
-
-        self.update_action_btn = AnimatedButton("Update Now", variant="primary")
-        self.update_action_btn.setVisible(False)
-        self.update_action_btn.clicked.connect(self._on_update_action_clicked)
-        uc_layout.addWidget(self.update_action_btn)
-
-        ver_str = version_info.get("version", __version__)
-        commit_str = str(version_info.get("commit", ""))[:7]
-        ver_label = f"Installed: v{ver_str} ({commit_str})" if commit_str else f"Installed: v{ver_str}"
-        self._update_row_desc = QLabel(ver_label)
-        self._update_row_desc.setStyleSheet("color: #8E96AD; font-size: 11.5px;")
-
-        line = QFrame()
-        line.setObjectName("Hairline")
-        sec_upd.add_widget(line)
-
-        upd_row = QHBoxLayout()
-        upd_row.setSpacing(16)
-        upd_text = QVBoxLayout()
-        upd_text.setSpacing(2)
-        upd_title = QLabel("Application Version & Release Status")
-        upd_title.setFont(ui_font(9.8, upd_title.font().Weight.Medium))
-        upd_text.addWidget(upd_title)
-        upd_text.addWidget(self._update_row_desc)
-        self._update_detail_lbl = QLabel("")
-        self._update_detail_lbl.setStyleSheet("color: #7D859C; font-size: 11.5px;")
-        self._update_detail_lbl.setWordWrap(True)
-        self._update_detail_lbl.setVisible(False)
-        upd_text.addWidget(self._update_detail_lbl)
-        upd_row.addLayout(upd_text, 1)
-        upd_row.addWidget(upd_ctrl, 0, Qt.AlignmentFlag.AlignVCenter)
-        sec_upd._layout.addLayout(upd_row)
-
-        self._update_progress = QProgressBar()
-        self._update_progress.setRange(0, 100)
-        self._update_progress.setVisible(False)
-        sec_upd.add_widget(self._update_progress)
-        self._tab_indices["updates"] = self._tabs.addWidget(_wrap_tab_page([sec_upd]))
-
         outer.addWidget(self._tabs, 1)
 
     def _on_tab_selected(self, key: str) -> None:
@@ -688,26 +612,36 @@ class SettingsPage(QWidget):
             self._tabs.setCurrentIndex(idx)
 
     def _on_apply_recommended_clicked(self) -> None:
-        self.vram_budget_spin.setValue(3584)
-        self.gpu_util_spin.setValue(75)
-        self.cpu_threads_spin.setValue(4)
-        self.idle_switch.setChecked(True)
-        self.ai_battery_switch.setChecked(False)
-        self.battery_thresh_spin.setValue(25)
-        self.battery_saver_switch.setChecked(True)
-        self.cpu_battery_switch.setChecked(False)
+        widgets = (
+            self.vram_budget_spin,
+            self.gpu_util_spin,
+            self.cpu_threads_spin,
+            self.idle_switch,
+            self.ai_battery_switch,
+            self.battery_thresh_spin,
+            self.battery_saver_switch,
+            self.cpu_battery_switch,
+        )
+        for w in widgets:
+            w.blockSignals(True)
+        try:
+            self.vram_budget_spin.setValue(3584)
+            self.gpu_util_spin.setValue(75)
+            self.cpu_threads_spin.setValue(4)
+            self.idle_switch.setChecked(True)
+            self.ai_battery_switch.setChecked(False)
+            self.battery_thresh_spin.setValue(25)
+            self.battery_saver_switch.setChecked(True)
+            self.cpu_battery_switch.setChecked(False)
+        finally:
+            for w in widgets:
+                w.blockSignals(False)
         self.recommended_performance_requested.emit()
 
     def _on_language_changed(self, _idx: int) -> None:
         code = self.lang_combo.currentData()
         if code:
             self.language_changed.emit(str(code))
-
-    def _on_update_action_clicked(self) -> None:
-        if self._update_action_mode == "install":
-            self.apply_update_requested.emit()
-        elif self._update_action_mode == "restart":
-            self.restart_app_requested.emit()
 
     def set_model_status(self, text: str, tone: str = "muted") -> None:
         cols = {
@@ -736,8 +670,6 @@ class SettingsPage(QWidget):
 
     def set_theme_mode(self, theme_mode: str) -> None:
         self.theme_mode_selector.set_selected(theme_mode, emit=False)
-        self._update_row_desc.setStyleSheet(f"color: {Palette.TEXT_SECONDARY}; font-size: 11.5px;")
-        self._update_detail_lbl.setStyleSheet(f"color: {Palette.TEXT_MUTED}; font-size: 11.5px;")
         self.update()
 
     def set_llm_status(self, text: str, tone: str = "muted") -> None:
@@ -759,56 +691,3 @@ class SettingsPage(QWidget):
         self.llm_remove_btn.setEnabled(not visible)
         self.llm_model_combo.setEnabled(not visible)
         self.backend_combo.setEnabled(not visible)
-
-    def set_update_checking(self, checking: bool) -> None:
-        self.check_update_btn.setEnabled(not checking)
-        if checking:
-            self._update_row_desc.setText("Checking GitHub for new releases...")
-
-    def set_update_state(
-        self,
-        status_text: str,
-        detail_text: str = "",
-        action_mode: str = "none",
-        progress_visible: bool = False,
-        progress_pct: int = 0,
-        tone: str = "muted",
-        rollback_available: bool = False,
-    ) -> None:
-        cols = {
-            "success": Palette.STATE_READY,
-            "accent": Palette.ACCENT_LAVENDER,
-            "warning": Palette.STATE_LOADING,
-            "error": Palette.STATE_ERROR,
-            "muted": Palette.TEXT_SECONDARY,
-        }
-        self._update_row_desc.setText(status_text)
-        self._update_row_desc.setStyleSheet(f"color: {cols.get(tone, Palette.TEXT_SECONDARY)}; font-size: 11.5px;")
-
-        self._update_detail_lbl.setText(detail_text)
-        self._update_detail_lbl.setVisible(bool(detail_text))
-
-        self._update_action_mode = action_mode
-        if action_mode == "install":
-            self.update_action_btn.setText("Update Now")
-            self.update_action_btn.setVisible(True)
-            self.update_action_btn.setEnabled(True)
-            self.check_update_btn.setEnabled(True)
-        elif action_mode == "restart":
-            self.update_action_btn.setText("Restart Now")
-            self.update_action_btn.setVisible(True)
-            self.update_action_btn.setEnabled(True)
-            self.check_update_btn.setEnabled(True)
-        else:
-            self.update_action_btn.setVisible(False)
-            self.check_update_btn.setEnabled(not progress_visible)
-
-        self._update_progress.setVisible(progress_visible)
-        if progress_visible:
-            if progress_pct < 0:
-                self._update_progress.setRange(0, 0)
-            else:
-                self._update_progress.setRange(0, 100)
-                self._update_progress.setValue(progress_pct)
-
-        self.rollback_btn.setVisible(rollback_available and not progress_visible)

@@ -11,7 +11,6 @@
   "overlay_style": "Halo Orb",
   "overlay_position": "bottom_center",
   "theme_mode": "dark",
-  "auto_update": true,
   "language": "auto",
   "operating_mode": "smart",
   "live_preview_refine": true,
@@ -32,5 +31,6 @@
   "cloud_api_url": "https://api.openai.com/v1",
   "cloud_api_key": "",
   "cloud_model": "gpt-4o-mini",
+  "auto_update": true,
   "config_version": 3
 }

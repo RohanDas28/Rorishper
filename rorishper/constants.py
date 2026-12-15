@@ -150,7 +150,6 @@ DEFAULTS: dict = {
     "overlay_style": "Aurora Pill",
     "overlay_position": "bottom_center",
     "theme_mode": "dark",
-    "auto_update": True,
     "language": "auto",
     "operating_mode": "smart",
     "live_preview_refine": True,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import threading
+import time
 
 from rorishper.constants import CREATIVE_GPU_APPS
 from rorishper.platform.win32 import get_running_process_names
@@ -37,6 +38,8 @@ class GpuMonitor:
         self._lock = threading.Lock()
         self._initialized = False
         self._init_failed = False
+        self._cached_status: GpuStatus | None = None
+        self._cached_at: float = 0.0
 
     def _ensure_init(self) -> bool:
         if _pynvml is None or self._init_failed:
@@ -60,28 +63,38 @@ class GpuMonitor:
                     pass
                 self._initialized = False
 
-    def query_status(self, device_index: int = 0) -> GpuStatus:
+    def query_status(self, device_index: int = 0, force: bool = False, cache_ttl: float = 1.5) -> GpuStatus:
         """Query current VRAM, utilization, and running GPU-heavy creative applications."""
+        now = time.monotonic()
+        if not force and self._cached_status is not None and (now - self._cached_at) < cache_ttl:
+            return self._cached_status
+
         running = get_running_process_names()
         creative = tuple(sorted(p for p in running if p in CREATIVE_GPU_APPS))
 
         with self._lock:
             if not self._ensure_init():
-                return GpuStatus(
+                status = GpuStatus(
                     available=False,
                     creative_apps=creative,
                     creative_app_busy=bool(creative),
                     error="NVML unavailable",
                 )
+                self._cached_status = status
+                self._cached_at = time.monotonic()
+                return status
             try:
                 count = int(_pynvml.nvmlDeviceGetCount())
                 if count <= 0 or device_index >= count:
-                    return GpuStatus(
+                    status = GpuStatus(
                         available=False,
                         creative_apps=creative,
                         creative_app_busy=bool(creative),
                         error="No NVIDIA GPU detected",
                     )
+                    self._cached_status = status
+                    self._cached_at = time.monotonic()
+                    return status
                 handle = _pynvml.nvmlDeviceGetHandleByIndex(device_index)
                 raw_name = _pynvml.nvmlDeviceGetName(handle)
                 name = raw_name.decode("utf-8", errors="replace") if isinstance(raw_name, bytes) else str(raw_name)
@@ -99,7 +112,7 @@ class GpuMonitor:
 
                 # Creative app is considered actively contending when GPU util >= 35% or < 4096 MB free
                 creative_busy = bool(creative) and (gpu_util >= 35 or free_mb < 4096)
-                return GpuStatus(
+                status = GpuStatus(
                     available=True,
                     name=name,
                     total_vram_mb=total_mb,
@@ -110,10 +123,16 @@ class GpuMonitor:
                     creative_apps=creative,
                     creative_app_busy=creative_busy,
                 )
+                self._cached_status = status
+                self._cached_at = time.monotonic()
+                return status
             except Exception as exc:
-                return GpuStatus(
+                status = GpuStatus(
                     available=False,
                     creative_apps=creative,
                     creative_app_busy=bool(creative),
                     error=str(exc),
                 )
+                self._cached_status = status
+                self._cached_at = time.monotonic()
+                return status
