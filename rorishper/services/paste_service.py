@@ -55,7 +55,7 @@ class PasteService(QObject):
                     try:
                         pyperclip.copy(text)
                         self.paste_status.emit(
-                            "Copied — cannot auto-paste into admin window (UIPI)",
+                            "Copied · cannot auto-paste into admin window (UIPI)",
                             "warning",
                         )
                     except Exception as exc:
@@ -102,7 +102,7 @@ class PasteService(QObject):
 
                 if not pasted:
                     self.paste_status.emit(
-                        "Copied — paste manually (window blocked SendInput)",
+                        "Copied · paste manually (window blocked SendInput)",
                         "warning",
                     )
                     return

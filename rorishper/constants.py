@@ -165,6 +165,7 @@ DEFAULTS: dict = {
     "cpu_only_on_battery": False,
     "context_awareness_enabled": True,
     "offline_only": False,
+    "onboarding_completed": False,
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_model": "qwen3:4b",
     "cloud_api_url": "https://api.openai.com/v1",

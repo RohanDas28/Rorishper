@@ -514,7 +514,7 @@ class TranscriptionService(QObject):
                         local_path = self._model_paths.get(target)
                         cpu_threads = self._cpu_threads
                     if local_path:
-                        self.status_changed.emit("GPU error — retrying on CPU…", "warning")
+                        self.status_changed.emit("GPU error · retrying on CPU…", "warning")
                         with self._state_lock:
                             self._model = None
                         del model

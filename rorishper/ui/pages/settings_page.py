@@ -537,7 +537,7 @@ class SettingsPage(QWidget):
         self.style_selector.selection_changed.connect(self.animation_style_changed.emit)
         sec_app.add_row(
             "Visualizer Animation Style",
-            "Applies live to both the Voice Studio canvas and the floating indicator.",
+            "Applies live to both the Rorishper canvas and the floating indicator.",
             self.style_selector,
             add_divider=True,
         )

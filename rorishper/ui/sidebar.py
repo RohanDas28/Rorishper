@@ -199,7 +199,7 @@ class SidebarNav(QFrame):
         name_row.addWidget(self._ver_pill)
         name_row.addStretch()
 
-        tagline = QLabel("Voice Studio")
+        tagline = QLabel("Voice Dictation")
         tagline.setObjectName("MutedText")
         tagline.setStyleSheet("font-size: 11px;")
         title_col.addLayout(name_row)

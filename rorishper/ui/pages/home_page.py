@@ -138,7 +138,7 @@ class HomePage(QWidget):
 
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
-        title_lbl = QLabel("Voice Studio")
+        title_lbl = QLabel("Rorishper")
         title_lbl.setObjectName("PageTitle")
         title_col.addWidget(title_lbl)
 
@@ -159,21 +159,21 @@ class HomePage(QWidget):
         title_col.addLayout(status_line)
         hdr_row.addLayout(title_col, 1)
 
-        self._theme_btn = AnimatedButton("Light Mode", variant="secondary")
-        self._theme_btn.setToolTip("Switch between Dark Mode and Light Mode")
-        self._theme_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._theme_btn = AnimatedButton("", variant="secondary", icon_name="sun")
+        self._theme_btn.setToolTip("Switch to Light Mode")
+        self._theme_btn.setFixedSize(36, 36)
         self._theme_btn.clicked.connect(self.theme_toggle_requested.emit)
         hdr_row.addWidget(self._theme_btn, 0, Qt.AlignmentFlag.AlignTop)
 
-        self._preview_btn = AnimatedButton("Preview Widget", variant="secondary", icon_name="eye")
+        self._preview_btn = AnimatedButton("", variant="secondary", icon_name="eye")
         self._preview_btn.setToolTip("Preview floating recording widget")
-        self._preview_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._preview_btn.setFixedSize(36, 36)
         self._preview_btn.clicked.connect(self.preview_pill_requested.emit)
         hdr_row.addWidget(self._preview_btn, 0, Qt.AlignmentFlag.AlignTop)
 
-        self._reload_btn = AnimatedButton("Reload Model", variant="secondary", icon_name="reload")
+        self._reload_btn = AnimatedButton("", variant="secondary", icon_name="reload")
         self._reload_btn.setToolTip("Reload active Whisper model")
-        self._reload_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._reload_btn.setFixedSize(36, 36)
         self._reload_btn.clicked.connect(self.reload_model_requested.emit)
         hdr_row.addWidget(self._reload_btn, 0, Qt.AlignmentFlag.AlignTop)
 
@@ -365,7 +365,10 @@ class HomePage(QWidget):
 
     def refresh_theme(self, theme_mode: str) -> None:
         is_light = str(theme_mode).strip().lower() == "light"
-        self._theme_btn.setText("Dark Mode" if is_light else "Light Mode")
+        self._theme_btn.set_variant("secondary", icon_name="moon" if is_light else "sun")
+        self._theme_btn.setToolTip("Switch to Dark Mode" if is_light else "Switch to Light Mode")
+        self._preview_btn.set_variant("secondary", icon_name="eye")
+        self._reload_btn.set_variant("secondary", icon_name="reload")
         self._subheadline.setStyleSheet(f"color: {Palette.TEXT_SECONDARY}; font-size: 12px;")
         self._hint_lbl.setStyleSheet(f"color: {Palette.TEXT_MUTED}; font-size: 11px;")
         self._count_lbl.setStyleSheet(f"color: {Palette.TEXT_MUTED}; font-size: 11px;")

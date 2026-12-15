@@ -60,7 +60,7 @@ class FloatingOverlay(QWidget):
         self._logical_width, self._logical_height = _STYLE_DIMENSIONS[self._overlay_style]
         self._shadow_pad = 12
 
-        self._text = "Listening — release to finish"
+        self._text = "Listening · release to finish"
         self._prev_text = ""
         self._text_blend = 1.0
         self._state = "listening"

@@ -17,6 +17,7 @@ from rorishper.constants import ANIMATION_STYLES
 from rorishper.ui.styles.theme import load_stylesheet
 from rorishper.ui.widgets.audio_visualizer import AudioVisualizerWidget
 from rorishper.ui.widgets.floating_overlay import FloatingOverlay
+from rorishper.ui.widgets.setup_dialog import FirstRunSetupDialog
 
 
 class FakeTranscriptionService:
@@ -134,7 +135,7 @@ class PySide6UITests(unittest.TestCase):
             for ov_style in ("aurora_pill", "compact_capsule", "spectrum_dock", "halo_orb"):
                 for pos in ("bottom_center", "top_center", "bottom_right"):
                     overlay.show_status(
-                        "Listening — release to finish",
+                        "Listening · release to finish",
                         mode="listening",
                         style_key="ribbon",
                         overlay_style_key=ov_style,
@@ -170,6 +171,7 @@ class PySide6UITests(unittest.TestCase):
             cfg_path = root / "settings.json"
             bak_path = root / "settings.v1.backup.json"
             mgr = SettingsManager(config_path=cfg_path, backup_path=bak_path)
+            mgr.update(onboarding_completed=True)
 
             fake_trans = FakeTranscriptionService()
             with (
@@ -232,6 +234,20 @@ class PySide6UITests(unittest.TestCase):
                 ctrl.shutdown()
                 win.prepare_force_quit()
                 win.close()
+
+    def test_first_run_setup_dialog_defaults_and_selection(self) -> None:
+        dlg_cpu = FirstRunSetupDialog(initial_hotkey=["alt", "shift"], cuda_available=False)
+        self.assertEqual(dlg_cpu.selected_choices()["model"], "small")
+        dlg_cpu._apply_hotkey_preset(["ctrl", "space"])
+        dlg_cpu._on_mode_changed("instant")
+        choices = dlg_cpu.selected_choices()
+        self.assertEqual(choices["hotkey"], ["ctrl", "space"])
+        self.assertEqual(choices["operating_mode"], "instant")
+        dlg_cpu.close()
+
+        dlg_gpu = FirstRunSetupDialog(initial_hotkey=["alt", "shift"], cuda_available=True)
+        self.assertEqual(dlg_gpu.selected_choices()["model"], "large-v3-turbo")
+        dlg_gpu.close()
 
 
 if __name__ == "__main__":

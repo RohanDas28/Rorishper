@@ -472,6 +472,10 @@ class SettingsManager:
         merged["cpu_only_on_battery"] = _coerce_bool(merged.get("cpu_only_on_battery"), DEFAULTS["cpu_only_on_battery"])
         merged["context_awareness_enabled"] = _coerce_bool(merged.get("context_awareness_enabled"), DEFAULTS["context_awareness_enabled"])
         merged["offline_only"] = _coerce_bool(merged.get("offline_only"), DEFAULTS["offline_only"])
+        merged["onboarding_completed"] = _coerce_bool(
+            saved.get("onboarding_completed"),
+            True,
+        )
         merged["config_version"] = CONFIG_SCHEMA_VERSION
 
         # Preserve explicit model_paths dict if present in user settings
@@ -542,6 +546,7 @@ class SettingsManager:
                 "cpu_only_on_battery",
                 "context_awareness_enabled",
                 "offline_only",
+                "onboarding_completed",
             ):
                 self._data[key] = _coerce_bool(value, bool(DEFAULTS.get(key, True)))
             elif key == "model":
@@ -651,6 +656,10 @@ class SettingsManager:
     @property
     def offline_only(self) -> bool:
         return bool(self._data.get("offline_only", DEFAULTS["offline_only"]))
+
+    @property
+    def onboarding_completed(self) -> bool:
+        return bool(self._data.get("onboarding_completed", True))
 
     def get_animation_style_key(self) -> str:
         val = self.animation_style.lower()

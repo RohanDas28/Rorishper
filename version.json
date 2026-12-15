@@ -1,6 +1,6 @@
 {
-  "version": "2.2.1",
+  "version": "2.2.2",
   "commit": "",
   "release_date": "2026-12-15",
-  "description": "Zero-Git automatic GitHub updates, faster startup & GPU warmup, and thread-safety/resource fixes"
+  "description": "First-run setup wizard for hotkey/model selection, icon-only header controls, and Rorishper UI polish"
 }

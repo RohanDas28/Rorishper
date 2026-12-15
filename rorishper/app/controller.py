@@ -34,6 +34,7 @@ from rorishper.ui.styles.theme import load_stylesheet, set_theme_mode
 from rorishper.ui.widgets.animated_controls import ConfirmDialog
 from rorishper.ui.widgets.dictionary_dialog import DictionaryDialog
 from rorishper.ui.widgets.floating_overlay import FloatingOverlay
+from rorishper.ui.widgets.setup_dialog import FirstRunSetupDialog
 from rorishper.version import load_version_info
 
 
@@ -150,7 +151,6 @@ class AppController(QObject):
 
         # Staggered background initialization: show window first, then warm up GPU, audio & assets
         QTimer.singleShot(0, self._start_background_warmup)
-        QTimer.singleShot(400, self._ensure_smart_assets_if_needed)
         if not self.settings.offline_only:
             QTimer.singleShot(1500, self.auto_updater.check_and_stage_async)
 
@@ -160,7 +160,40 @@ class AppController(QObject):
         self.audio.prewarm()
         self._cuda_available = self.transcription.is_cuda_available()
         self._refresh_telemetry()
+
+        if not self.settings.onboarding_completed:
+            self._run_first_run_setup()
+
         self.transcription.request_load(self.settings.model, force=True)
+        QTimer.singleShot(400, self._ensure_smart_assets_if_needed)
+
+    def _run_first_run_setup(self) -> None:
+        dlg = FirstRunSetupDialog(
+            initial_hotkey=self.settings.hotkey,
+            cuda_available=self._cuda_available,
+            hotkey_service=self.hotkey,
+            parent=self.window,
+        )
+        if dlg.exec() == FirstRunSetupDialog.DialogCode.Accepted:
+            choices = dlg.selected_choices()
+            self.settings.update(
+                hotkey=choices["hotkey"],
+                model=choices["model"],
+                operating_mode=choices["operating_mode"],
+                onboarding_completed=True,
+            )
+            self.hotkey.set_hotkey(self.settings.hotkey)
+            self.transcription.set_desired_model(self.settings.model)
+            self.window.home_page.shortcut_btn.set_hotkey(self.settings.hotkey)
+            self.window.settings_page.shortcut_btn.set_hotkey(self.settings.hotkey)
+            self.window.settings_page.model_combo.blockSignals(True)
+            self.window.settings_page.model_combo.setCurrentText(self.settings.model)
+            self.window.settings_page.model_combo.blockSignals(False)
+            self.window.home_page.set_operating_mode(self.settings.operating_mode)
+            self.window.settings_page.set_operating_mode(self.settings.operating_mode)
+            self._refresh_telemetry()
+        else:
+            self.settings.update(onboarding_completed=True)
 
     def _set_hotkey_suppressed(self, suppressed: bool) -> None:
         self.hotkey.suppress_shortcut = suppressed
@@ -234,7 +267,7 @@ class AppController(QObject):
         sp.preview_pill_requested.connect(self.preview_indicator_pill)
         sp.idle_unload_toggled.connect(self._on_idle_unload_toggled)
 
-        # Settings page — Rorishper 2.0 AI, Resource, Battery & Dictionary
+        # Settings page: Rorishper 2.0 AI, Resource, Battery & Dictionary
         sp.operating_mode_changed.connect(self._on_operating_mode_changed)
         sp.llm_backend_changed.connect(self._on_llm_backend_changed)
         sp.llm_model_changed.connect(self._on_llm_model_changed)
@@ -381,10 +414,10 @@ class AppController(QObject):
             self._rms_timer.start()
         if is_waking:
             self.state_mgr.set_status("Listening… (Waking model in background)", "active")
-            self._show_overlay_if_enabled("Waking model — listening…", "waking")
+            self._show_overlay_if_enabled("Waking model · listening…", "waking")
         else:
             self.state_mgr.set_status("Listening… release to finish", "active")
-            self._show_overlay_if_enabled("Listening — release to finish", "listening")
+            self._show_overlay_if_enabled("Listening · release to finish", "listening")
         self.state_mgr.set_state("listening")
 
     def _handle_mic_error(self, error_msg: str) -> None:
@@ -398,14 +431,14 @@ class AppController(QObject):
             self._show_overlay_if_enabled("Waking model…", "waking")
             self.state_mgr.set_state("loading")
         else:
-            self.state_mgr.set_status("That was too short — hold and speak", "warning")
+            self.state_mgr.set_status("That was too short · hold and speak", "warning")
             self.state_mgr.set_state("ready" if self.transcription.has_model() else "sleeping")
             self.overlay.hide_animated()
 
     def _handle_recording_stopped(self, _samples: int, queued_ahead: int) -> None:
         if not self.transcription.is_ready():
             self.state_mgr.set_status("Waking model · will transcribe when ready…", "transcribing")
-            self._show_overlay_if_enabled("Waking — will transcribe…", "transcribing")
+            self._show_overlay_if_enabled("Waking · will transcribe…", "transcribing")
         elif queued_ahead > 0:
             self.state_mgr.set_status("Recording queued; finishing current phrase…", "transcribing")
             self._show_overlay_if_enabled("Transcribing…", "transcribing")
@@ -445,7 +478,7 @@ class AppController(QObject):
     def preview_indicator_pill(self) -> None:
         self._cancel_preview_sequence()
         self.overlay.show_status(
-            text="Listening — release to finish",
+            text="Listening · release to finish",
             mode="listening",
             style_key=self.settings.get_animation_style_key(),
             auto_hide_ms=3800,
@@ -554,7 +587,7 @@ class AppController(QObject):
         self._last_activity = time.monotonic()
         if not result:
             if not self.audio.is_recording and remaining == 0:
-                self.state_mgr.set_status("No speech detected — try again", "warning")
+                self.state_mgr.set_status("No speech detected · try again", "warning")
                 self.state_mgr.set_state("ready")
                 self.overlay.hide_animated()
             return

@@ -149,7 +149,7 @@ class AboutPage(QWidget):
 
         highlights = [
             ("100% Local Speech Processing", "Audio capture and Faster-Whisper inference never leave your Windows PC."),
-            ("Hardware Hotkey Polling", "Uses Win32 GetAsyncKeyState polling with hold-delay and extra-key protection — immune to hook timeouts."),
+            ("Hardware Hotkey Polling", "Uses Win32 GetAsyncKeyState polling with hold-delay and extra-key protection, immune to hook timeouts."),
             ("Focus-Safe Insertion & Overlay", "Win32 SendInput + UIPI elevation check preserves clipboard contents; WS_EX_NOACTIVATE keeps your editor focused."),
         ]
         for title_txt, desc_txt in highlights:

@@ -16,7 +16,7 @@
   "live_preview_refine": true,
   "llm_backend": "llama_cpp",
   "llm_model": "qwen3-4b-q4_k_m",
-  "llm_unload_policy": "immediate",
+  "llm_unload_policy": "idle_60s",
   "gpu_vram_budget_mb": 3584,
   "gpu_util_threshold_pct": 75,
   "max_cpu_threads": 4,
@@ -26,11 +26,11 @@
   "cpu_only_on_battery": false,
   "context_awareness_enabled": true,
   "offline_only": false,
+  "onboarding_completed": true,
   "ollama_url": "http://127.0.0.1:11434",
   "ollama_model": "qwen3:4b",
   "cloud_api_url": "https://api.openai.com/v1",
   "cloud_api_key": "",
   "cloud_model": "gpt-4o-mini",
-  "auto_update": true,
   "config_version": 3
 }
