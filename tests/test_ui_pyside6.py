@@ -74,6 +74,9 @@ class FakeTranscriptionService:
     def is_ready(self) -> bool:
         return self.loaded_model is not None
 
+    def is_unloading(self) -> bool:
+        return False
+
     def is_busy(self) -> bool:
         return False
 
@@ -248,6 +251,70 @@ class PySide6UITests(unittest.TestCase):
         dlg_gpu = FirstRunSetupDialog(initial_hotkey=["alt", "shift"], cuda_available=True)
         self.assertEqual(dlg_gpu.selected_choices()["model"], "large-v3-turbo")
         dlg_gpu.close()
+
+    def test_sleep_state_syncs_tray_after_unload_and_smart_refinement(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "settings.json"
+            bak_path = root / "settings.v1.backup.json"
+            mgr = SettingsManager(config_path=cfg_path, backup_path=bak_path)
+            mgr.update(onboarding_completed=True, paste=False, operating_mode="smart")
+
+            fake_trans = FakeTranscriptionService()
+            with (
+                patch("rorishper.app.controller.TranscriptionService", return_value=fake_trans),
+                patch("rorishper.app.controller.AutoUpdaterService.check_and_stage_async"),
+            ):
+                ctrl = AppController(app=self._app, instance_guard=None, settings_manager=mgr)
+                win = ctrl.window
+
+                # 1. Model loads on GPU -> ready
+                fake_trans.loaded_model = "large-v3-turbo"
+                fake_trans.device = "cuda"
+                fake_trans.model_loaded.emit("large-v3-turbo", "cuda", "")
+                self._app.processEvents()
+                self.assertEqual(ctrl.state_mgr.state, "ready")
+                self.assertEqual(ctrl.tray._state, "ready")
+                self.assertIn("Ready", ctrl._tray_status_text())
+
+                # 2. Simulate Smart Dictation refinement unloading Whisper for VRAM, then refinement finishing
+                ctrl._pending_transcribe_meta = {"detected": "English", "device": "cuda", "remaining": 0, "mode": "smart"}
+                ctrl.state_mgr.set_state("refining")
+                fake_trans.request_unload()
+                self._app.processEvents()
+                self.assertEqual(ctrl.state_mgr.state, "sleeping")
+                self.assertEqual(ctrl.tray._state, "sleeping")
+
+                ctrl._on_refinement_ready("Refined hello", "hello", "general", True)
+                self._app.processEvents()
+                self.assertEqual(ctrl.state_mgr.state, "sleeping")
+                self.assertEqual(ctrl.tray._state, "sleeping")
+                self.assertIn("Sleeping", ctrl.tray._status_text)
+
+                # 3. Audio too short after waking completed should not stick in loading
+                fake_trans.loaded_model = "large-v3-turbo"
+                fake_trans.device = "cuda"
+                ctrl._handle_audio_too_short(was_waking=True)
+                self._app.processEvents()
+                self.assertEqual(ctrl.state_mgr.state, "ready")
+                self.assertEqual(ctrl.tray._state, "ready")
+
+                # 4. Stale model_unloaded while model is loaded must not clobber ready state
+                fake_trans.model_unloaded.emit()
+                self._app.processEvents()
+                self.assertEqual(ctrl.state_mgr.state, "ready")
+
+                # 5. Idle check reconciles stale ready state if model unloaded out-of-band
+                fake_trans.loaded_model = None
+                fake_trans.device = None
+                ctrl._on_idle_check()
+                self._app.processEvents()
+                self.assertEqual(ctrl.state_mgr.state, "sleeping")
+                self.assertEqual(ctrl.tray._state, "sleeping")
+
+                ctrl.shutdown()
+                win.prepare_force_quit()
+                win.close()
 
 
 if __name__ == "__main__":

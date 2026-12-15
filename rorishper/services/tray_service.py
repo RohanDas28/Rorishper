@@ -15,6 +15,8 @@ from rorishper.ui.styles.theme import Palette
 class TrayService(QObject):
     """Manages Windows system tray icon, live animated state badges, and context menu."""
 
+    _ANIMATED_STATES = ("listening", "transcribing", "loading")
+
     show_requested = Signal()
     preview_overlay_requested = Signal()
     reload_model_requested = Signal()
@@ -105,7 +107,7 @@ class TrayService(QObject):
         return None
 
     def _make_icon(self, state: str, frame: int = 0) -> QIcon:
-        is_animated = state in ("listening", "transcribing", "loading")
+        is_animated = state in self._ANIMATED_STATES
         if not is_animated and state in self._static_cache:
             return self._static_cache[state]
 
@@ -182,14 +184,18 @@ class TrayService(QObject):
         if self._status_action is not None:
             self._status_action.setText(status_text)
 
-        if state in ("listening", "transcribing", "loading", "refining", "downloading", "initializing"):
+        if state in self._ANIMATED_STATES:
             if not self._anim_timer.isActive():
                 self._anim_timer.start()
         else:
             self._anim_timer.stop()
 
+    def refresh_theme(self) -> None:
+        self._static_cache.clear()
+        self.set_state(self._state, self._status_text)
+
     def _on_anim_tick(self) -> None:
-        if self._tray is None or self._state not in ("listening", "transcribing", "loading", "refining", "downloading", "initializing"):
+        if self._tray is None or self._state not in self._ANIMATED_STATES:
             self._anim_timer.stop()
             return
         self._anim_frame += 1

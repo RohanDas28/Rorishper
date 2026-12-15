@@ -107,6 +107,7 @@ class TranscriptionService(QObject):
         self._cublas_warmed_up = False
         self._pending_transcriptions = 0
         self._active_transcribing = False
+        self._unload_pending = False
 
         self._thread = threading.Thread(target=self._run, name="RorishperTranscriptionWorker", daemon=True)
         self._thread.start()
@@ -118,7 +119,11 @@ class TranscriptionService(QObject):
 
     def is_ready(self) -> bool:
         with self._state_lock:
-            return self._model is not None and self._loading_model_name is None
+            return self._model is not None and self._loading_model_name is None and not self._unload_pending
+
+    def is_unloading(self) -> bool:
+        with self._state_lock:
+            return self._unload_pending
 
     def is_busy(self) -> bool:
         with self._state_lock:
@@ -183,14 +188,16 @@ class TranscriptionService(QObject):
     def request_load(self, model_name: str, force: bool = False, quiet_status: bool = False) -> bool:
         with self._state_lock:
             self._desired_model = model_name
-            if not force:
+            had_pending_unload = self._unload_pending
+            if not force and not had_pending_unload:
                 if self._model is not None and self._loaded_model_name == model_name:
                     return False
                 if self._loading_model_name == model_name:
                     return False
+            self._unload_pending = False
             self._desired_generation += 1
             gen = self._desired_generation
-            if force:
+            if force or had_pending_unload:
                 self._model = None
                 self._loaded_model_name = None
                 self._device_used = None
@@ -253,11 +260,13 @@ class TranscriptionService(QObject):
         with self._state_lock:
             if (
                 self._model is None
+                or self._unload_pending
                 or self._loading_model_name is not None
                 or self._active_transcribing
                 or self._pending_transcriptions > 0
             ):
                 return
+            self._unload_pending = True
         self._cmd_queue.put(("unload",))
 
     def stop(self) -> None:
@@ -269,6 +278,7 @@ class TranscriptionService(QObject):
             self._model = None
             self._loaded_model_name = None
             self._device_used = None
+            self._unload_pending = False
         gc.collect()
 
     def _download_with_progress(self, model_name: str) -> str:
@@ -566,6 +576,7 @@ class TranscriptionService(QObject):
 
     def _handle_unload(self) -> None:
         with self._state_lock:
+            self._unload_pending = False
             if (
                 self._model is None
                 or self._loading_model_name is not None

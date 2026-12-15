@@ -305,17 +305,34 @@ class AppController(QObject):
         self._refresh_llm_status()
         self._refresh_telemetry()
 
+    def _idle_state_for_transcription(self) -> str:
+        if self.transcription.is_ready():
+            return "ready"
+        if self.transcription.is_busy():
+            return "loading"
+        return "sleeping"
+
     def _tray_status_text(self) -> str:
+        state = self.state_mgr.state
         dev = self.transcription.get_device_used()
-        dev_name = "CPU" if dev == "cpu" else "GPU"
+        dev_name = "CPU" if dev == "cpu" else ("GPU" if dev == "cuda" else "Model")
+        if state == "ready" and not self.transcription.is_ready():
+            state = self._idle_state_for_transcription()
         return {
+            "initializing": "Initializing speech engine…",
+            "downloading": "Downloading speech model…",
+            "loading": "Loading speech model…",
             "ready": f"Ready · {dev_name} active",
             "listening": "Listening… (Recording)",
             "transcribing": f"Transcribing on {dev_name}…",
-            "loading": "Loading speech model…",
+            "refining": "Refining speech with AI…",
+            "pasting": "Pasting transcript…",
+            "resource_constrained": "GPU busy · using CPU fallback",
+            "cpu_fallback": "Ready · CPU fallback active",
+            "unloading": "Releasing model memory…",
             "sleeping": "Sleeping · model memory released",
             "error": "Model error",
-        }.get(self.state_mgr.state, "Rorishper")
+        }.get(state, "Rorishper")
 
     def _sidebar_detail_text(self) -> str:
         model = self.settings.model
@@ -421,18 +438,19 @@ class AppController(QObject):
         self.state_mgr.set_state("listening")
 
     def _handle_mic_error(self, error_msg: str) -> None:
+        idle_state = self._idle_state_for_transcription()
+        self.state_mgr.set_state("ready" if idle_state == "ready" else ("loading" if idle_state == "loading" else "error"))
         self.state_mgr.set_status(f"Microphone unavailable: {error_msg}", "error")
-        self.state_mgr.set_state("ready" if self.transcription.has_model() else "error")
         self.overlay.hide_animated()
 
     def _handle_audio_too_short(self, was_waking: bool) -> None:
-        if was_waking:
+        if was_waking and not self.transcription.is_ready():
+            self.state_mgr.set_state("loading")
             self.state_mgr.set_status("Waking speech model…", "warning")
             self._show_overlay_if_enabled("Waking model…", "waking")
-            self.state_mgr.set_state("loading")
         else:
+            self.state_mgr.set_state(self._idle_state_for_transcription())
             self.state_mgr.set_status("That was too short · hold and speak", "warning")
-            self.state_mgr.set_state("ready" if self.transcription.has_model() else "sleeping")
             self.overlay.hide_animated()
 
     def _handle_recording_stopped(self, _samples: int, queued_ahead: int) -> None:
@@ -548,6 +566,8 @@ class AppController(QObject):
         if self.audio.is_recording:
             self.state_mgr.set_state("listening")
             self.state_mgr.set_status("Listening… release to finish", "active")
+            if self.overlay.isVisible():
+                self._show_overlay_if_enabled("Listening · release to finish", "listening")
         elif not self.transcription.is_busy():
             self.state_mgr.set_state("ready")
             if fallback_reason:
@@ -570,8 +590,11 @@ class AppController(QObject):
 
     def _on_model_unloaded(self) -> None:
         self._was_sleeping = False
-        self.state_mgr.set_status("Sleeping · model memory released", "muted")
+        if self.audio.is_recording or self.transcription.is_busy() or self.transcription.has_model():
+            self._refresh_telemetry()
+            return
         self.state_mgr.set_state("sleeping")
+        self.state_mgr.set_status("Sleeping · model memory released", "muted")
         self.window.settings_page.set_model_status("Model sleeping (VRAM released)", "muted")
         self._refresh_telemetry()
 
@@ -587,8 +610,8 @@ class AppController(QObject):
         self._last_activity = time.monotonic()
         if not result:
             if not self.audio.is_recording and remaining == 0:
+                self.state_mgr.set_state(self._idle_state_for_transcription())
                 self.state_mgr.set_status("No speech detected · try again", "warning")
-                self.state_mgr.set_state("ready")
                 self.overlay.hide_animated()
             return
 
@@ -675,8 +698,17 @@ class AppController(QObject):
         else:
             suffix = " · AI Refined" if was_refined else ""
             lang_part = f"{detected} detected · " if detected else ""
-            self.state_mgr.set_status(f"{lang_part}{dev_name}{suffix} · Ready", "success")
-            self.state_mgr.set_state("ready")
+            idle_state = self._idle_state_for_transcription()
+            if idle_state == "ready":
+                self.state_mgr.set_state("ready")
+                self.state_mgr.set_status(f"{lang_part}{dev_name}{suffix} · Ready", "success")
+            elif idle_state == "loading":
+                self.state_mgr.set_state("loading")
+                self.state_mgr.set_status(f"{lang_part}{dev_name}{suffix} · Loading model…", "warning")
+            else:
+                self.state_mgr.set_state("sleeping")
+                self.state_mgr.set_status(f"{lang_part}{dev_name}{suffix} · Sleeping (VRAM released)", "muted")
+                self.window.settings_page.set_model_status("Model sleeping (VRAM released)", "muted")
             self._show_overlay_if_enabled("Done", mode="done", auto_hide_ms=650)
 
         if self.settings.paste:
@@ -786,6 +818,7 @@ class AppController(QObject):
         self.window.home_page.set_status_message(self.state_mgr.status_text, self.state_mgr.status_tone)
         self.window.update()
         self.overlay.update()
+        self.tray.refresh_theme()
         self.state_mgr.set_status(f"Switched to {self.settings.theme_mode.title()} Mode", "success")
 
     def _on_overlay_toggled(self, checked: bool) -> None:
@@ -999,6 +1032,13 @@ class AppController(QObject):
             and (time.monotonic() - self._last_activity) >= IDLE_UNLOAD_SECONDS
         ):
             self.transcription.request_unload()
+        elif (
+            not self.transcription.has_model()
+            and not self.transcription.is_busy()
+            and not self.audio.is_recording
+            and self.state_mgr.state == "ready"
+        ):
+            self._on_model_unloaded()
 
         self.hotkey.ensure_alive()
         self.transcription.ensure_alive()

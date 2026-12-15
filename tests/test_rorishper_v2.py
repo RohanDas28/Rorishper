@@ -22,6 +22,7 @@ from rorishper.services.llm_backends import LLMBackend
 from rorishper.services.refinement_service import RefinementService, build_refinement_prompts, detect_app_profile
 from rorishper.services.resource_manager import ComputePolicy, ResourceManager
 from rorishper.services.runtime_downloader import RuntimeDownloader
+from rorishper.services.transcription_service import TranscriptionService
 
 
 class _DummyTranscription:
@@ -229,6 +230,39 @@ class RorishperV2Tests(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_transcription_service_unload_pending_updates_ready_and_allows_wake(self) -> None:
+        svc = TranscriptionService()
+        try:
+            with svc._state_lock:
+                svc._model = object()
+                svc._loaded_model_name = "large-v3-turbo"
+                svc._device_used = "cuda"
+
+            self.assertTrue(svc.is_ready())
+            self.assertFalse(svc.is_unloading())
+
+            # Stop worker briefly or patch _cmd_queue? Wait: worker is running!
+            # We can test request_load right after request_unload on the live service.
+            with patch.object(svc, "_load_model_with_fallback", return_value=(object(), "cpu", "test")):
+                svc.request_unload()
+                # Immediately (even before worker drains), is_ready() must be False so callers know it is waking/sleeping
+                # Note: worker may drain very fast, so either is_unloading() is True or has_model() is False; either way is_ready() is False.
+                self.assertFalse(svc.is_ready())
+                started = svc.request_load("large-v3-turbo", force=False, quiet_status=True)
+                self.assertTrue(started)
+
+                deadline = threading.Event()
+                for _ in range(50):
+                    self._app.processEvents()
+                    if svc.is_ready():
+                        break
+                    deadline.wait(0.02)
+                self.assertTrue(svc.is_ready())
+                self.assertFalse(svc.is_unloading())
+                self.assertEqual(svc.get_device_used(), "cpu")
+        finally:
+            svc.stop()
 
 
 if __name__ == "__main__":
