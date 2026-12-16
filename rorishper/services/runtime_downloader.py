@@ -2,23 +2,31 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import logging
 import os
-from pathlib import Path
 import shutil
 import threading
 import time
 import urllib.error
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from rorishper.constants import DOWNLOADS_CACHE_DIR, LLM_MODELS, LLM_MODELS_DIR, LLM_RUNTIME_DIR
+from rorishper.constants import (
+    DOWNLOADS_CACHE_DIR,
+    LLM_MODELS,
+    LLM_MODELS_DIR,
+    LLM_RUNTIME_DIR,
+)
 
-LLAMA_CPP_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8"
+LLAMA_CPP_RELEASES_API = (
+    "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8"
+)
 
 
 def _sha256_file(path: Path) -> str:
@@ -48,7 +56,9 @@ class RuntimeDownloader(QObject):
         super().__init__(parent)
         self.runtime_dir = Path(runtime_dir) if runtime_dir else LLM_RUNTIME_DIR
         self.models_dir = Path(models_dir) if models_dir else LLM_MODELS_DIR
-        self.downloads_dir = Path(downloads_dir) if downloads_dir else DOWNLOADS_CACHE_DIR
+        self.downloads_dir = (
+            Path(downloads_dir) if downloads_dir else DOWNLOADS_CACHE_DIR
+        )
         self._cancel_event = threading.Event()
         self._busy = False
         self._active_model_key: str | None = None
@@ -84,7 +94,10 @@ class RuntimeDownloader(QObject):
         return None
 
     def is_ready_for(self, model_key: str) -> bool:
-        return self.get_llama_server_path() is not None and self.get_model_path(model_key) is not None
+        return (
+            self.get_llama_server_path() is not None
+            and self.get_model_path(model_key) is not None
+        )
 
     def remove_model(self, model_key: str) -> bool:
         meta = LLM_MODELS.get(model_key)
@@ -98,8 +111,10 @@ class RuntimeDownloader(QObject):
                 try:
                     p.unlink()
                     removed = True
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logging.getLogger(__name__).debug(
+                        "Failed to delete model file %s: %s", p, exc
+                    )
         return removed
 
     def ensure_assets_async(self, model_key: str, prefer_cuda: bool = True) -> bool:
@@ -130,21 +145,88 @@ class RuntimeDownloader(QObject):
                     self._busy = False
                     self._active_model_key = None
 
-        threading.Thread(target=_worker, name="RorishperAssetDownloader", daemon=True).start()
+        threading.Thread(
+            target=_worker, name="RorishperAssetDownloader", daemon=True
+        ).start()
         return True
 
-    def _probe_parallel_support(self, url: str, timeout: int = 15) -> tuple[str, int, bool]:
+    def _probe_parallel_support(
+        self, url: str, timeout: int = 15
+    ) -> tuple[str, int, bool]:
         """Resolve redirects and check Content-Length + Accept-Ranges support."""
-        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Rorishper/2.0"})
+        req = urllib.request.Request(
+            url, method="HEAD", headers={"User-Agent": "Rorishper/2.0"}
+        )
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 final_url = resp.geturl()
                 clen = resp.headers.get("Content-Length", "")
                 accepts = resp.headers.get("Accept-Ranges", "").lower()
                 total = int(clen) if clen.isdigit() else 0
-                return final_url, total, ("bytes" in accepts and total >= 8 * 1024 * 1024)
+                return (
+                    final_url,
+                    total,
+                    ("bytes" in accepts and total >= 8 * 1024 * 1024),
+                )
         except Exception:
             return url, 0, False
+
+    def _download_range_chunk(
+        self,
+        url: str,
+        part: Path,
+        byte_range: tuple[int, int],
+        label: str,
+        total_bytes: int,
+        timeout: int,
+        progress_lock: threading.Lock,
+        state: dict[str, float | int],
+    ) -> None:
+        start, end = byte_range
+        if self._cancel_event.is_set():
+            return
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Rorishper/2.0", "Range": f"bytes={start}-{end}"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if getattr(resp, "status", 200) not in (200, 206):
+                raise RuntimeError(f"Unexpected HTTP status {resp.status}")
+            with open(part, "r+b") as fh:
+                fh.seek(start)
+                while not self._cancel_event.is_set():
+                    buf = resp.read(256 * 1024)
+                    if not buf:
+                        break
+                    fh.write(buf)
+                    self._record_parallel_progress(
+                        len(buf), label, total_bytes, progress_lock, state
+                    )
+
+    def _record_parallel_progress(
+        self,
+        chunk_len: int,
+        label: str,
+        total_bytes: int,
+        progress_lock: threading.Lock,
+        state: dict[str, float | int],
+    ) -> None:
+        with progress_lock:
+            state["downloaded"] = int(state["downloaded"]) + chunk_len
+            now = time.monotonic()
+            if (
+                now - float(state["last_emit"]) < 0.20
+                and int(state["downloaded"]) < total_bytes
+            ):
+                return
+            state["last_emit"] = now
+            done = int(state["downloaded"])
+            pct = min(100, int(round(100.0 * done / total_bytes)))
+            self.progress.emit(
+                label,
+                pct,
+                f"{pct}% ({done / (1024 * 1024):.0f}/{total_bytes / (1024 * 1024):.0f} MB)",
+            )
 
     def _download_file_parallel(
         self,
@@ -171,41 +253,23 @@ class RuntimeDownloader(QObject):
             offset = end + 1
 
         progress_lock = threading.Lock()
-        downloaded = [0]
-        last_emit = [0.0]
-
-        def _fetch_range(byte_range: tuple[int, int]) -> None:
-            start, end = byte_range
-            if self._cancel_event.is_set():
-                return
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": "Rorishper/2.0", "Range": f"bytes={start}-{end}"},
-            )
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                if getattr(resp, "status", 200) not in (200, 206):
-                    raise RuntimeError(f"Unexpected HTTP status {resp.status}")
-                pos = start
-                with open(part, "r+b") as fh:
-                    fh.seek(pos)
-                    while not self._cancel_event.is_set():
-                        buf = resp.read(256 * 1024)
-                        if not buf:
-                            break
-                        fh.write(buf)
-                        pos += len(buf)
-                        with progress_lock:
-                            downloaded[0] += len(buf)
-                            now = time.monotonic()
-                            if now - last_emit[0] >= 0.20 or downloaded[0] >= total_bytes:
-                                last_emit[0] = now
-                                pct = min(100, int(round(100.0 * downloaded[0] / total_bytes)))
-                                mb_d = downloaded[0] / (1024 * 1024)
-                                mb_t = total_bytes / (1024 * 1024)
-                                self.progress.emit(label, pct, f"{pct}% ({mb_d:.0f}/{mb_t:.0f} MB)")
+        state: dict[str, float | int] = {"downloaded": 0, "last_emit": 0.0}
 
         with ThreadPoolExecutor(max_workers=min(workers, len(ranges))) as pool:
-            futures = [pool.submit(_fetch_range, r) for r in ranges]
+            futures = [
+                pool.submit(
+                    self._download_range_chunk,
+                    url,
+                    part,
+                    r,
+                    label,
+                    total_bytes,
+                    timeout,
+                    progress_lock,
+                    state,
+                )
+                for r in ranges
+            ]
             for fut in futures:
                 fut.result()
 
@@ -213,11 +277,9 @@ class RuntimeDownloader(QObject):
             part.unlink(missing_ok=True)
             raise InterruptedError("Download cancelled")
 
-        if expected_sha256:
-            actual = _sha256_file(part)
-            if actual.lower() != expected_sha256.lower():
-                part.unlink(missing_ok=True)
-                raise ValueError(f"Checksum mismatch for {dest.name}")
+        if expected_sha256 and _sha256_file(part).lower() != expected_sha256.lower():
+            part.unlink(missing_ok=True)
+            raise ValueError(f"Checksum mismatch for {dest.name}")
 
         os.replace(part, dest)
         return dest
@@ -263,7 +325,9 @@ class RuntimeDownloader(QObject):
                 # Range not satisfiable: restart fresh
                 part.unlink(missing_ok=True)
                 existing_bytes = 0
-                req = urllib.request.Request(url, headers={"User-Agent": "Rorishper/2.0"})
+                req = urllib.request.Request(
+                    url, headers={"User-Agent": "Rorishper/2.0"}
+                )
                 resp = urllib.request.urlopen(req, timeout=timeout)
             else:
                 raise
@@ -280,7 +344,11 @@ class RuntimeDownloader(QObject):
                 mode = "wb"
 
             content_len = resp.headers.get("Content-Length")
-            total = (int(content_len) + existing_bytes) if content_len and content_len.isdigit() else 0
+            total = (
+                (int(content_len) + existing_bytes)
+                if content_len and content_len.isdigit()
+                else 0
+            )
             downloaded = existing_bytes
 
             with open(part, mode) as f:
@@ -294,7 +362,9 @@ class RuntimeDownloader(QObject):
                         pct = min(100, int(round(100.0 * downloaded / total)))
                         mb_d = downloaded / (1024 * 1024)
                         mb_t = total / (1024 * 1024)
-                        self.progress.emit(label, pct, f"{pct}% ({mb_d:.0f}/{mb_t:.0f} MB)")
+                        self.progress.emit(
+                            label, pct, f"{pct}% ({mb_d:.0f}/{mb_t:.0f} MB)"
+                        )
                     else:
                         mb_d = downloaded / (1024 * 1024)
                         self.progress.emit(label, 0, f"{mb_d:.1f} MB")
@@ -306,14 +376,20 @@ class RuntimeDownloader(QObject):
             actual = _sha256_file(part)
             if actual.lower() != expected_sha256.lower():
                 part.unlink(missing_ok=True)
-                raise ValueError(f"Checksum mismatch for {dest.name} (expected {expected_sha256[:12]}…, got {actual[:12]}…)")
+                raise ValueError(
+                    f"Checksum mismatch for {dest.name} (expected {expected_sha256[:12]}…, got {actual[:12]}…)"
+                )
 
         os.replace(part, dest)
         return dest
 
     def _download_llama_cpp(self, prefer_cuda: bool = True) -> Path:
-        self.progress.emit("Checking official llama.cpp release…", 0, "Querying GitHub Releases")
-        req = urllib.request.Request(LLAMA_CPP_RELEASES_API, headers={"User-Agent": "Rorishper/2.0"})
+        self.progress.emit(
+            "Checking official llama.cpp release…", 0, "Querying GitHub Releases"
+        )
+        req = urllib.request.Request(
+            LLAMA_CPP_RELEASES_API, headers={"User-Agent": "Rorishper/2.0"}
+        )
         with urllib.request.urlopen(req, timeout=20) as resp:
             releases = json.loads(resp.read().decode("utf-8"))
         if isinstance(releases, dict):
@@ -322,14 +398,22 @@ class RuntimeDownloader(QObject):
         chosen = None
         cudart_asset = None
         # Official asset names: llama-bXXXX-bin-win-cuda-12.4-x64.zip, llama-bXXXX-bin-win-cpu-x64.zip
-        patterns = ("bin-win-cuda-12", "bin-win-cpu-x64") if prefer_cuda else ("bin-win-cpu-x64",)
+        patterns = (
+            ("bin-win-cuda-12", "bin-win-cpu-x64")
+            if prefer_cuda
+            else ("bin-win-cpu-x64",)
+        )
 
         for release in releases:
             assets = release.get("assets", [])
             for pat in patterns:
                 for asset in assets:
                     name = str(asset.get("name", "")).lower()
-                    if pat in name and name.endswith(".zip") and not name.startswith("cudart"):
+                    if (
+                        pat in name
+                        and name.endswith(".zip")
+                        and not name.startswith("cudart")
+                    ):
                         chosen = asset
                         break
                 if chosen:
@@ -338,13 +422,17 @@ class RuntimeDownloader(QObject):
                 if "cuda-12" in str(chosen.get("name", "")).lower():
                     for asset in assets:
                         aname = str(asset.get("name", "")).lower()
-                        if aname.startswith("cudart-llama-bin-win-cuda-12") and aname.endswith(".zip"):
+                        if aname.startswith(
+                            "cudart-llama-bin-win-cuda-12"
+                        ) and aname.endswith(".zip"):
                             cudart_asset = asset
                             break
                 break
 
         if not chosen:
-            raise RuntimeError("No compatible Windows llama.cpp binary found in recent official releases.")
+            raise RuntimeError(
+                "No compatible Windows llama.cpp binary found in recent official releases."
+            )
 
         tmp_extract = self.runtime_dir.with_name("llama.cpp.staging")
         if tmp_extract.exists():
@@ -356,14 +444,20 @@ class RuntimeDownloader(QObject):
             url = str(asset["browser_download_url"])
             asset_name = str(asset["name"])
             digest = str(asset.get("digest") or "")
-            expected_sha = digest.split(":", 1)[1] if digest.startswith("sha256:") else None
+            expected_sha = (
+                digest.split(":", 1)[1] if digest.startswith("sha256:") else None
+            )
 
             zip_path = self.downloads_dir / asset_name
-            self._download_file_resumable(url, zip_path, f"Downloading {asset_name}", expected_sha256=expected_sha)
+            self._download_file_resumable(
+                url, zip_path, f"Downloading {asset_name}", expected_sha256=expected_sha
+            )
 
             with zipfile.ZipFile(zip_path, "r") as zf:
                 if zf.testzip() is not None:
-                    raise ValueError(f"Downloaded archive {asset_name} failed CRC check")
+                    raise ValueError(
+                        f"Downloaded archive {asset_name} failed CRC check"
+                    )
                 for member in zf.infolist():
                     target = (tmp_extract / member.filename).resolve()
                     if not str(target).startswith(str(tmp_extract.resolve())):
@@ -387,6 +481,9 @@ class RuntimeDownloader(QObject):
             raise ValueError(f"Unknown LLM model key: {model_key}")
         repo_id = meta["repo_id"]
         filename = meta["filename"]
-        url = f"https://huggingface.co/{repo_id}/resolve/main/{filename}"
+        hf_base = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
+        url = f"{hf_base}/{repo_id}/resolve/main/{filename}"
         dest = self.models_dir / filename
-        return self._download_file_resumable(url, dest, f"Downloading {meta['label']}", timeout=45)
+        return self._download_file_resumable(
+            url, dest, f"Downloading {meta['label']}", timeout=45
+        )

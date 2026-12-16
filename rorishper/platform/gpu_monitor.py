@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import logging
 import threading
 import time
+from dataclasses import dataclass, field
 
 from rorishper.constants import CREATIVE_GPU_APPS
 from rorishper.platform.win32 import get_running_process_names
@@ -59,14 +60,20 @@ class GpuMonitor:
             if self._initialized and _pynvml is not None:
                 try:
                     _pynvml.nvmlShutdown()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).debug("nvmlShutdown failed: %s", exc)
                 self._initialized = False
 
-    def query_status(self, device_index: int = 0, force: bool = False, cache_ttl: float = 1.5) -> GpuStatus:
+    def query_status(
+        self, device_index: int = 0, force: bool = False, cache_ttl: float = 1.5
+    ) -> GpuStatus:
         """Query current VRAM, utilization, and running GPU-heavy creative applications."""
         now = time.monotonic()
-        if not force and self._cached_status is not None and (now - self._cached_at) < cache_ttl:
+        if (
+            not force
+            and self._cached_status is not None
+            and (now - self._cached_at) < cache_ttl
+        ):
             return self._cached_status
 
         running = get_running_process_names()
@@ -97,7 +104,11 @@ class GpuMonitor:
                     return status
                 handle = _pynvml.nvmlDeviceGetHandleByIndex(device_index)
                 raw_name = _pynvml.nvmlDeviceGetName(handle)
-                name = raw_name.decode("utf-8", errors="replace") if isinstance(raw_name, bytes) else str(raw_name)
+                name = (
+                    raw_name.decode("utf-8", errors="replace")
+                    if isinstance(raw_name, bytes)
+                    else str(raw_name)
+                )
                 mem = _pynvml.nvmlDeviceGetMemoryInfo(handle)
                 total_mb = int(mem.total // (1024 * 1024))
                 free_mb = int(mem.free // (1024 * 1024))

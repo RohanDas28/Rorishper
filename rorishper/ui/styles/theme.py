@@ -1,26 +1,111 @@
-"""Design tokens, typography resolution, and crisp SVG vector icon helpers for Rorishper."""
+"""Tokenized design system, Windows theme sync, typography resolution, and SVG vector icon library."""
 
 from __future__ import annotations
 
+import logging
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
+from PySide6.QtCore import QByteArray, QObject, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 from rorishper.constants import ICONS_DIR
+from rorishper.platform.win32 import is_windows_dark_theme
+
+
+def _adjust_hex(hex_col: str, lightness_delta: int = 0, sat_scale: float = 1.0) -> str:
+    col = QColor(hex_col)
+    if not col.isValid():
+        col = QColor("#7C6CF0")
+    h, s, l, a = col.getHsl()
+    if h < 0:
+        h = 0
+    s = max(0, min(255, int(round(s * sat_scale))))
+    l = max(12, min(245, l + lightness_delta))
+    out = QColor.fromHsl(h, s, l, a)
+    return out.name().upper()
+
+
+def _rgba_str(hex_col: str, alpha: int) -> str:
+    col = QColor(hex_col)
+    return f"rgba({col.red()}, {col.green()}, {col.blue()}, {max(0, min(255, alpha))})"
+
+
+@dataclass(frozen=True)
+class ThemeTokens:
+    """Complete resolved visual token set for Dark or Light mode + customization."""
+
+    mode: str  # "dark" | "light"
+    raw_mode: str  # "dark" | "light" | "system"
+    accent_primary: str
+    accent_hover: str
+    accent_pressed: str
+    accent_cobalt: str
+    accent_lavender: str
+    accent_subtle: str
+    accent_border: str
+
+    bg_base: str
+    bg_sidebar: str
+    bg_surface: str
+    bg_surface_alt: str
+    bg_elevated: str
+    bg_well: str
+    bg_control: str
+    bg_control_hover: str
+    bg_control_pressed: str
+
+    border_subtle: str
+    border_control: str
+    border_focus: str
+
+    text_primary: str
+    text_secondary: str
+    text_muted: str
+
+    state_ready: str
+    state_listening: str
+    state_transcribing: str
+    state_loading: str
+    state_sleeping: str
+    state_error: str
+
+    density: str  # "comfortable" | "compact"
+    radius_preset: str  # "sharp" | "balanced" | "soft"
+    radius_sm: int
+    radius_md: int
+    radius_lg: int
+    pad_scale: float
+    font_family: str
+    font_size_pt: float
+    reduced_motion: bool
+
+    @property
+    def is_light(self) -> bool:
+        return self.mode == "light"
 
 
 class Palette:
-    """Design tokens supporting both Dark Obsidian and Light (White) modes."""
+    """Active mutable palette tokens consumed by custom QPainter widgets and pages."""
 
     THEME_MODE = "dark"
+    RAW_THEME_MODE = "dark"
+    REDUCED_MOTION = False
+    DENSITY = "comfortable"
+    PAD_SCALE = 1.0
+    RADIUS_SM = 8
+    RADIUS_MD = 12
+    RADIUS_LG = 14
+    FONT_FAMILY = "Segoe UI"
+    FONT_SIZE_PT = 10.0
 
     BG_BASE = "#0B0D12"
     BG_SIDEBAR = "#0F1219"
     BG_SURFACE = "#131722"
     BG_SURFACE_ALT = "#161B28"
+    BG_ELEVATED = "#181D2B"
     BG_WELL = "#0E1119"
     BG_CONTROL = "#1B2030"
     BG_CONTROL_HOVER = "#232A3E"
@@ -40,6 +125,8 @@ class Palette:
     ACCENT_COBALT = "#6384F5"
     ACCENT_LAVENDER = "#B48EF4"
     ACCENT_SHADOW = "#2E2759"
+    ACCENT_SUBTLE = "#1A1E33"
+    ACCENT_BORDER = "#292C4E"
 
     STATE_READY = "#22C58B"
     STATE_LISTENING = "#7C6CF0"
@@ -71,99 +158,63 @@ class Palette:
         return cls.THEME_MODE == "light"
 
 
-_DARK_TOKENS: dict[str, str] = {
-    "BG_BASE": "#0B0D12",
-    "BG_SIDEBAR": "#0F1219",
-    "BG_SURFACE": "#131722",
-    "BG_SURFACE_ALT": "#161B28",
-    "BG_WELL": "#0E1119",
-    "BG_CONTROL": "#1B2030",
-    "BG_CONTROL_HOVER": "#232A3E",
-    "BG_CONTROL_PRESSED": "#171C2A",
-    "BORDER_SUBTLE": "#1E2436",
-    "BORDER_CONTROL": "#272F46",
-    "BORDER_FOCUS": "#7C6CF0",
-    "TEXT_PRIMARY": "#F1F3F8",
-    "TEXT_SECONDARY": "#9AA2B8",
-    "TEXT_MUTED": "#687087",
-    "ACCENT_PRIMARY": "#7C6CF0",
-    "ACCENT_HOVER": "#8D7FF5",
-    "ACCENT_PRESSED": "#6959DC",
-    "ACCENT_COBALT": "#6384F5",
-    "ACCENT_LAVENDER": "#B48EF4",
-    "ACCENT_SHADOW": "#2E2759",
-    "STATE_READY": "#22C58B",
-    "STATE_LISTENING": "#7C6CF0",
-    "STATE_TRANSCRIBING": "#B48EF4",
-    "STATE_LOADING": "#F0A842",
-    "STATE_SLEEPING": "#6E778D",
-    "STATE_ERROR": "#EF6461",
+_DARK_BASE: dict[str, str] = {
+    "bg_base": "#0C0E14",
+    "bg_sidebar": "#10131B",
+    "bg_surface": "#131722",
+    "bg_surface_alt": "#161B28",
+    "bg_elevated": "#191F2E",
+    "bg_well": "#0E1119",
+    "bg_control": "#1C2131",
+    "bg_control_hover": "#242B40",
+    "bg_control_pressed": "#171C2A",
+    "border_subtle": "#1E2436",
+    "border_control": "#29324B",
+    "text_primary": "#F1F3F8",
+    "text_secondary": "#9BA3B9",
+    "text_muted": "#6D768E",
+    "state_ready": "#22C58B",
+    "state_loading": "#F0A842",
+    "state_sleeping": "#6E778D",
+    "state_error": "#EF6461",
 }
 
-_LIGHT_TOKENS: dict[str, str] = {
-    "BG_BASE": "#F5F7FB",
-    "BG_SIDEBAR": "#FFFFFF",
-    "BG_SURFACE": "#FFFFFF",
-    "BG_SURFACE_ALT": "#F0F3FA",
-    "BG_WELL": "#EEF1F8",
-    "BG_CONTROL": "#ECEFF7",
-    "BG_CONTROL_HOVER": "#E2E7F4",
-    "BG_CONTROL_PRESSED": "#D8DFEF",
-    "BORDER_SUBTLE": "#E2E6F0",
-    "BORDER_CONTROL": "#CFD6E6",
-    "BORDER_FOCUS": "#6355E8",
-    "TEXT_PRIMARY": "#0F172A",
-    "TEXT_SECONDARY": "#334155",
-    "TEXT_MUTED": "#475569",
-    "ACCENT_PRIMARY": "#6355E8",
-    "ACCENT_HOVER": "#7567F5",
-    "ACCENT_PRESSED": "#5043D1",
-    "ACCENT_COBALT": "#4668E8",
-    "ACCENT_LAVENDER": "#8B5CF6",
-    "ACCENT_SHADOW": "#DCD9FA",
-    "STATE_READY": "#129E6B",
-    "STATE_LISTENING": "#6355E8",
-    "STATE_TRANSCRIBING": "#8B5CF6",
-    "STATE_LOADING": "#D98218",
-    "STATE_SLEEPING": "#6B7280",
-    "STATE_ERROR": "#DC4442",
+_LIGHT_BASE: dict[str, str] = {
+    "bg_base": "#F4F6FB",
+    "bg_sidebar": "#FFFFFF",
+    "bg_surface": "#FFFFFF",
+    "bg_surface_alt": "#F1F4FA",
+    "bg_elevated": "#F8FAFE",
+    "bg_well": "#EDF0F7",
+    "bg_control": "#ECEFF7",
+    "bg_control_hover": "#E2E7F4",
+    "bg_control_pressed": "#D8DFEF",
+    "border_subtle": "#E2E6F0",
+    "border_control": "#CFD6E6",
+    "text_primary": "#0F172A",
+    "text_secondary": "#334155",
+    "text_muted": "#526077",
+    "state_ready": "#129E6B",
+    "state_loading": "#D98218",
+    "state_sleeping": "#6B7280",
+    "state_error": "#DC4442",
 }
 
-
-def set_theme_mode(mode: str) -> str:
-    """Switch active Palette tokens between 'dark' and 'light'."""
-    norm = "light" if str(mode).strip().lower() == "light" else "dark"
-    tokens = _LIGHT_TOKENS if norm == "light" else _DARK_TOKENS
-    Palette.THEME_MODE = norm
-    for k, v in tokens.items():
-        setattr(Palette, k, v)
-    Palette.STATE_COLORS.update({
-        "initializing": Palette.STATE_LOADING,
-        "downloading": Palette.ACCENT_COBALT,
-        "loading": Palette.STATE_LOADING,
-        "waking": Palette.STATE_LOADING,
-        "ready": Palette.STATE_READY,
-        "listening": Palette.STATE_LISTENING,
-        "transcribing": Palette.STATE_TRANSCRIBING,
-        "refining": Palette.ACCENT_LAVENDER,
-        "pasting": Palette.STATE_READY,
-        "resource_constrained": Palette.STATE_LOADING,
-        "cpu_fallback": Palette.STATE_LOADING,
-        "unloading": Palette.STATE_SLEEPING,
-        "sleeping": Palette.STATE_SLEEPING,
-        "error": Palette.STATE_ERROR,
-        "done": Palette.STATE_READY,
-    })
-    return norm
-
-
-_RESOLVED_FONT_FAMILY: str | None = None
 _FONT_STACK = ("Inter", "Segoe UI Variable", "Segoe UI")
+_RESOLVED_FONT_FAMILY: str | None = None
+_ACTIVE_FONT_OVERRIDE: str = "auto"
 
 
-def resolve_ui_font_family() -> str:
-    """Pick the best available font from Inter -> Segoe UI Variable -> Segoe UI."""
+def resolve_ui_font_family(preferred: str | None = None) -> str:
+    """Pick the configured UI font or best fallback from Inter -> Segoe UI Variable -> Segoe UI."""
     global _RESOLVED_FONT_FAMILY
+    pref = (preferred if preferred is not None else _ACTIVE_FONT_OVERRIDE) or "auto"
+    if pref != "auto":
+        try:
+            if pref in set(QFontDatabase.families()):
+                return pref
+        except (AttributeError, RuntimeError) as exc:
+            logging.getLogger(__name__).debug("Custom font lookup failed: %s", exc)
     if _RESOLVED_FONT_FAMILY is not None:
         return _RESOLVED_FONT_FAMILY
     try:
@@ -172,8 +223,8 @@ def resolve_ui_font_family() -> str:
             if candidate in families:
                 _RESOLVED_FONT_FAMILY = candidate
                 return candidate
-    except Exception:
-        pass
+    except (AttributeError, RuntimeError) as exc:
+        logging.getLogger(__name__).debug("Font stack lookup failed: %s", exc)
     _RESOLVED_FONT_FAMILY = "Segoe UI"
     return _RESOLVED_FONT_FAMILY
 
@@ -183,75 +234,308 @@ def ui_font(
     weight: QFont.Weight = QFont.Weight.Normal,
     italic: bool = False,
 ) -> QFont:
-    """Create a QFont with clean family fallback chain and anti-aliased rendering."""
+    """Create a QFont honoring the active font stack, size scaling, and anti-aliasing."""
+    scale = Palette.FONT_SIZE_PT / 10.0 if Palette.FONT_SIZE_PT > 0 else 1.0
     font = QFont()
-    font.setFamilies(list(_FONT_STACK))
-    font.setPointSizeF(size_pt)
+    if _ACTIVE_FONT_OVERRIDE and _ACTIVE_FONT_OVERRIDE != "auto":
+        font.setFamilies([_ACTIVE_FONT_OVERRIDE, *_FONT_STACK])
+    else:
+        font.setFamilies(list(_FONT_STACK))
+    font.setPointSizeF(max(7.5, round(size_pt * scale, 2)))
     font.setWeight(weight)
     font.setItalic(italic)
     font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
     return font
 
 
-_LIGHT_QSS_MAP: tuple[tuple[str, str], ...] = (
-    ("#0B0D12", "#F5F7FB"),
-    ("#0F1219", "#FFFFFF"),
-    ("#11151F", "#FFFFFF"),
-    ("#131722", "#FFFFFF"),
-    ("#131723", "#FFFFFF"),
-    ("#141926", "#F8FAFE"),
-    ("#151926", "#F3F5FB"),
-    ("#151A28", "#FFFFFF"),
-    ("#161B28", "#FFFFFF"),
-    ("#161B29", "#ECEFF7"),
-    ("#171A2B", "#F2F0FE"),
-    ("#181D2B", "#E6EAF4"),
-    ("#1A1E2D", "#ECEAFE"),
-    ("#1A1F2E", "#F8F9FD"),
-    ("#1B2130", "#E6E9F2"),
-    ("#1B2132", "#DCE1EE"),
-    ("#1C2131", "#E2E6F0"),
-    ("#1D2333", "#E2E6F0"),
-    ("#1E2436", "#E2E6F0"),
-    ("#21273A", "#EFF2FA"),
-    ("#21283C", "#DDE2EE"),
-    ("#22293D", "#D6DCEB"),
-    ("#232B40", "#DCE1EE"),
-    ("#272E44", "#CBD2E3"),
-    ("#283048", "#CFD6E6"),
-    ("#283049", "#CFD6E6"),
-    ("#2B2A52", "#E8E5FD"),
-    ("#2B3450", "#BCC5DB"),
-    ("#2D3550", "#CFD6E6"),
-    ("#363E62", "#6355E8"),
-    ("#374264", "#9BA7C4"),
-    ("#3B4566", "#9AA5BF"),
-    ("#3D367A", "#C4BCF7"),
-    ("#0D1018", "#F9FAFD"),
-    ("#F0F3F8", "#0F172A"),
-    ("#F1F3F8", "#0F172A"),
-    ("#F3F5FA", "#0F172A"),
-    ("#A99CF6", "#5B4CE0"),
-    ("#9AA2B8", "#334155"),
-    ("#8E96AD", "#334155"),
-    ("#7D859C", "#475569"),
-    ("#707992", "#475569"),
-)
+def resolve_theme_mode(raw_mode: str) -> str:
+    norm = str(raw_mode or "dark").strip().lower()
+    if norm == "system":
+        return "dark" if is_windows_dark_theme() else "light"
+    return "light" if norm == "light" else "dark"
 
 
-def load_stylesheet(theme_mode: str = "dark") -> str:
-    """Load styles.qss and inject resolved font stack and theme colors."""
+def build_tokens(
+    theme_mode: str = "dark",
+    accent_color: str = "#7C6CF0",
+    ui_density: str = "comfortable",
+    corner_radius: str = "balanced",
+    font_family: str = "auto",
+    font_size_pt: float = 10.0,
+    reduced_motion: bool = False,
+) -> ThemeTokens:
+    resolved_mode = resolve_theme_mode(theme_mode)
+    base = _LIGHT_BASE if resolved_mode == "light" else _DARK_BASE
+
+    accent = accent_color if QColor(accent_color).isValid() else "#7C6CF0"
+    if resolved_mode == "light":
+        # Ensure strong contrast on light surfaces
+        c = QColor(accent)
+        if c.lightness() > 165:
+            accent = _adjust_hex(accent, -36)
+        accent_hover = _adjust_hex(accent, 14)
+        accent_pressed = _adjust_hex(accent, -18)
+        accent_subtle = _adjust_hex(accent, 92, 0.55)
+        accent_border = _adjust_hex(accent, 58, 0.65)
+    else:
+        accent_hover = _adjust_hex(accent, 18)
+        accent_pressed = _adjust_hex(accent, -18)
+        accent_subtle = _adjust_hex(accent, -82, 0.45)
+        accent_border = _adjust_hex(accent, -56, 0.55)
+
+    c_acc = QColor(accent)
+    h, s, l, _ = c_acc.getHsl()
+    cobalt = (
+        QColor.fromHsl(
+            (h - 18) % 360 if h >= 0 else 220, max(120, s), min(215, max(115, l))
+        )
+        .name()
+        .upper()
+    )
+    lavender = (
+        QColor.fromHsl(
+            (h + 22) % 360 if h >= 0 else 265, max(115, s), min(225, max(125, l + 12))
+        )
+        .name()
+        .upper()
+    )
+
+    rad_map = {
+        "sharp": (5, 7, 9),
+        "balanced": (8, 12, 14),
+        "soft": (11, 15, 18),
+    }
+    r_sm, r_md, r_lg = rad_map.get(str(corner_radius).lower(), (8, 12, 14))
+    density_norm = "compact" if str(ui_density).lower() == "compact" else "comfortable"
+    pad_scale = 0.78 if density_norm == "compact" else 1.0
+    resolved_font = resolve_ui_font_family(font_family)
+
+    return ThemeTokens(
+        mode=resolved_mode,
+        raw_mode=str(theme_mode or "dark").strip().lower(),
+        accent_primary=accent.upper(),
+        accent_hover=accent_hover,
+        accent_pressed=accent_pressed,
+        accent_cobalt=cobalt,
+        accent_lavender=lavender,
+        accent_subtle=accent_subtle,
+        accent_border=accent_border,
+        bg_base=base["bg_base"],
+        bg_sidebar=base["bg_sidebar"],
+        bg_surface=base["bg_surface"],
+        bg_surface_alt=base["bg_surface_alt"],
+        bg_elevated=base["bg_elevated"],
+        bg_well=base["bg_well"],
+        bg_control=base["bg_control"],
+        bg_control_hover=base["bg_control_hover"],
+        bg_control_pressed=base["bg_control_pressed"],
+        border_subtle=base["border_subtle"],
+        border_control=base["border_control"],
+        border_focus=accent.upper(),
+        text_primary=base["text_primary"],
+        text_secondary=base["text_secondary"],
+        text_muted=base["text_muted"],
+        state_ready=base["state_ready"],
+        state_listening=accent.upper(),
+        state_transcribing=lavender,
+        state_loading=base["state_loading"],
+        state_sleeping=base["state_sleeping"],
+        state_error=base["state_error"],
+        density=density_norm,
+        radius_preset=str(corner_radius).lower(),
+        radius_sm=r_sm,
+        radius_md=r_md,
+        radius_lg=r_lg,
+        pad_scale=pad_scale,
+        font_family=resolved_font,
+        font_size_pt=float(font_size_pt),
+        reduced_motion=bool(reduced_motion),
+    )
+
+
+def apply_tokens_to_palette(tokens: ThemeTokens, font_override: str = "auto") -> None:
+    """Synchronize the global Palette tokens and clear cached icon/visualizer brushes."""
+    global _ACTIVE_FONT_OVERRIDE
+    _ACTIVE_FONT_OVERRIDE = font_override or "auto"
+
+    Palette.THEME_MODE = tokens.mode
+    Palette.RAW_THEME_MODE = tokens.raw_mode
+    Palette.REDUCED_MOTION = tokens.reduced_motion
+    Palette.DENSITY = tokens.density
+    Palette.PAD_SCALE = tokens.pad_scale
+    Palette.RADIUS_SM = tokens.radius_sm
+    Palette.RADIUS_MD = tokens.radius_md
+    Palette.RADIUS_LG = tokens.radius_lg
+    Palette.FONT_FAMILY = tokens.font_family
+    Palette.FONT_SIZE_PT = tokens.font_size_pt
+
+    Palette.BG_BASE = tokens.bg_base
+    Palette.BG_SIDEBAR = tokens.bg_sidebar
+    Palette.BG_SURFACE = tokens.bg_surface
+    Palette.BG_SURFACE_ALT = tokens.bg_surface_alt
+    Palette.BG_ELEVATED = tokens.bg_elevated
+    Palette.BG_WELL = tokens.bg_well
+    Palette.BG_CONTROL = tokens.bg_control
+    Palette.BG_CONTROL_HOVER = tokens.bg_control_hover
+    Palette.BG_CONTROL_PRESSED = tokens.bg_control_pressed
+
+    Palette.BORDER_SUBTLE = tokens.border_subtle
+    Palette.BORDER_CONTROL = tokens.border_control
+    Palette.BORDER_FOCUS = tokens.border_focus
+
+    Palette.TEXT_PRIMARY = tokens.text_primary
+    Palette.TEXT_SECONDARY = tokens.text_secondary
+    Palette.TEXT_MUTED = tokens.text_muted
+
+    Palette.ACCENT_PRIMARY = tokens.accent_primary
+    Palette.ACCENT_HOVER = tokens.accent_hover
+    Palette.ACCENT_PRESSED = tokens.accent_pressed
+    Palette.ACCENT_COBALT = tokens.accent_cobalt
+    Palette.ACCENT_LAVENDER = tokens.accent_lavender
+    Palette.ACCENT_SUBTLE = tokens.accent_subtle
+    Palette.ACCENT_BORDER = tokens.accent_border
+
+    Palette.STATE_READY = tokens.state_ready
+    Palette.STATE_LISTENING = tokens.state_listening
+    Palette.STATE_TRANSCRIBING = tokens.state_transcribing
+    Palette.STATE_LOADING = tokens.state_loading
+    Palette.STATE_SLEEPING = tokens.state_sleeping
+    Palette.STATE_ERROR = tokens.state_error
+
+    Palette.STATE_COLORS.update(
+        {
+            "initializing": Palette.STATE_LOADING,
+            "downloading": Palette.ACCENT_COBALT,
+            "loading": Palette.STATE_LOADING,
+            "waking": Palette.STATE_LOADING,
+            "ready": Palette.STATE_READY,
+            "listening": Palette.STATE_LISTENING,
+            "transcribing": Palette.STATE_TRANSCRIBING,
+            "refining": Palette.ACCENT_LAVENDER,
+            "pasting": Palette.STATE_READY,
+            "resource_constrained": Palette.STATE_LOADING,
+            "cpu_fallback": Palette.STATE_LOADING,
+            "unloading": Palette.STATE_SLEEPING,
+            "sleeping": Palette.STATE_SLEEPING,
+            "error": Palette.STATE_ERROR,
+            "done": Palette.STATE_READY,
+        }
+    )
+    svg_pixmap.cache_clear()
+
+
+def set_theme_mode(
+    mode: str,
+    accent_color: str = "#7C6CF0",
+    ui_density: str = "comfortable",
+    corner_radius: str = "balanced",
+    font_family: str = "auto",
+    font_size_pt: float = 10.0,
+    reduced_motion: bool = False,
+) -> str:
+    """Backward-compatible entrypoint updating Palette from ThemeTokens."""
+    tokens = build_tokens(
+        theme_mode=mode,
+        accent_color=accent_color,
+        ui_density=ui_density,
+        corner_radius=corner_radius,
+        font_family=font_family,
+        font_size_pt=font_size_pt,
+        reduced_motion=reduced_motion,
+    )
+    apply_tokens_to_palette(tokens, font_override=font_family)
+    return tokens.mode
+
+
+def load_stylesheet(theme_mode: str = "dark", tokens: ThemeTokens | None = None) -> str:
+    """Load styles.qss and inject resolved ThemeTokens."""
     qss_path = Path(__file__).resolve().parent / "styles.qss"
     try:
         raw = qss_path.read_text(encoding="utf-8")
     except OSError:
         return ""
-    primary = resolve_ui_font_family()
-    qss = raw.replace("{{FONT_FAMILY}}", f'"{primary}", "Segoe UI Variable", "Segoe UI", sans-serif')
-    if str(theme_mode).strip().lower() == "light":
-        for dark_hex, light_hex in _LIGHT_QSS_MAP:
-            qss = qss.replace(dark_hex, light_hex)
+
+    tok = tokens or build_tokens(theme_mode=theme_mode)
+    base_px = max(11, int(round(tok.font_size_pt * 1.25)))
+    title_px = base_px + 7
+    sub_px = base_px
+    pad_v = 5 if tok.density == "compact" else 7
+    pad_h = 10 if tok.density == "compact" else 13
+    scroll_w = 7 if tok.density == "compact" else 8
+
+    replacements = {
+        "{{FONT_FAMILY}}": f'"{tok.font_family}", "Segoe UI Variable", "Segoe UI", sans-serif',
+        "{{FONT_SIZE_BASE}}": f"{base_px}px",
+        "{{FONT_SIZE_TITLE}}": f"{title_px}px",
+        "{{FONT_SIZE_SUB}}": f"{sub_px}px",
+        "{{FONT_SIZE_MICRO}}": f"{max(9, base_px - 2)}px",
+        "{{BG_BASE}}": tok.bg_base,
+        "{{BG_SIDEBAR}}": tok.bg_sidebar,
+        "{{BG_SURFACE}}": tok.bg_surface,
+        "{{BG_SURFACE_ALT}}": tok.bg_surface_alt,
+        "{{BG_ELEVATED}}": tok.bg_elevated,
+        "{{BG_WELL}}": tok.bg_well,
+        "{{BG_CONTROL}}": tok.bg_control,
+        "{{BG_CONTROL_HOVER}}": tok.bg_control_hover,
+        "{{BG_CONTROL_PRESSED}}": tok.bg_control_pressed,
+        "{{BORDER_SUBTLE}}": tok.border_subtle,
+        "{{BORDER_CONTROL}}": tok.border_control,
+        "{{BORDER_FOCUS}}": tok.border_focus,
+        "{{TEXT_PRIMARY}}": tok.text_primary,
+        "{{TEXT_SECONDARY}}": tok.text_secondary,
+        "{{TEXT_MUTED}}": tok.text_muted,
+        "{{ACCENT_PRIMARY}}": tok.accent_primary,
+        "{{ACCENT_HOVER}}": tok.accent_hover,
+        "{{ACCENT_PRESSED}}": tok.accent_pressed,
+        "{{ACCENT_COBALT}}": tok.accent_cobalt,
+        "{{ACCENT_LAVENDER}}": tok.accent_lavender,
+        "{{ACCENT_SUBTLE}}": tok.accent_subtle,
+        "{{ACCENT_BORDER}}": tok.accent_border,
+        "{{RADIUS_SM}}": f"{tok.radius_sm}px",
+        "{{RADIUS_MD}}": f"{tok.radius_md}px",
+        "{{RADIUS_LG}}": f"{tok.radius_lg}px",
+        "{{RADIUS_STAGE}}": f"{tok.radius_lg + 3}px",
+        "{{INPUT_PAD}}": f"{pad_v}px {pad_h}px",
+        "{{SCROLL_W}}": f"{scroll_w}px",
+        "{{SELECTION_BG}}": _rgba_str(tok.accent_primary, 95),
+        "{{HANDLE_BG}}": tok.border_control,
+        "{{HANDLE_HOVER}}": tok.text_muted,
+    }
+    qss = raw
+    for placeholder, val in replacements.items():
+        qss = qss.replace(placeholder, val)
     return qss
+
+
+class ThemeManager(QObject):
+    """Central live theme coordinator applying tokens across QSS, Palette, and listeners."""
+
+    theme_changed = Signal(object)  # ThemeTokens
+
+    def __init__(self, parent: QObject | None = None):
+        super().__init__(parent)
+        self._tokens = build_tokens()
+        apply_tokens_to_palette(self._tokens)
+
+    @property
+    def tokens(self) -> ThemeTokens:
+        return self._tokens
+
+    def apply_from_settings(self, settings) -> ThemeTokens:
+        tokens = build_tokens(
+            theme_mode=getattr(settings, "theme_mode", "dark"),
+            accent_color=getattr(settings, "accent_color", "#7C6CF0"),
+            ui_density=getattr(settings, "ui_density", "comfortable"),
+            corner_radius=getattr(settings, "corner_radius", "balanced"),
+            font_family=getattr(settings, "font_family", "auto"),
+            font_size_pt=getattr(settings, "font_size_pt", 10.0),
+            reduced_motion=getattr(settings, "reduced_motion", False),
+        )
+        font_override = getattr(settings, "font_family", "auto")
+        self._tokens = tokens
+        apply_tokens_to_palette(tokens, font_override=font_override)
+        self.theme_changed.emit(tokens)
+        return tokens
 
 
 def load_brand_pixmap(size: int = 36) -> QPixmap | None:
@@ -289,6 +573,14 @@ def load_app_icon() -> QIcon:
 _SVG_ICONS: dict[str, str] = {
     "home": """
         <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="8" height="8" rx="2"/>
+          <rect x="13" y="3" width="8" height="5" rx="2"/>
+          <rect x="13" y="10" width="8" height="11" rx="2"/>
+          <rect x="3" y="13" width="8" height="8" rx="2"/>
+        </svg>
+    """,
+    "mic": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
           <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
           <line x1="12" y1="19" x2="12" y2="22"/>
@@ -301,12 +593,59 @@ _SVG_ICONS: dict[str, str] = {
           <path d="M12 7v5l3 2"/>
         </svg>
     """,
+    "dictionary": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/>
+          <line x1="8" y1="7" x2="16" y2="7"/>
+          <line x1="8" y1="11" x2="14" y2="11"/>
+        </svg>
+    """,
+    "sparkles": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/>
+          <path d="M5 18l.8 2.2L8 21l-2.2.8L5 24l-.8-2.2L2 21l2.2-.8L5 18Z" transform="translate(0 -2) scale(0.8)"/>
+          <path d="M19 3l.7 1.8L21.5 5.5l-1.8.7L19 8l-.7-1.8L16.5 5.5l1.8-.7L19 3Z"/>
+        </svg>
+    """,
+    "widgets": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="10" rx="2.5"/>
+          <rect x="6" y="16" width="12" height="5" rx="2.5"/>
+          <circle cx="7.5" cy="9" r="1.2" fill="COLOR" stroke="none"/>
+          <line x1="11" y1="9" x2="17" y2="9"/>
+        </svg>
+    """,
+    "activity": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+        </svg>
+    """,
+    "palette": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <circle cx="9.5" cy="9.5" r="1" fill="COLOR" stroke="none"/>
+          <circle cx="14.5" cy="9.5" r="1" fill="COLOR" stroke="none"/>
+          <circle cx="9" cy="14" r="1" fill="COLOR" stroke="none"/>
+          <path d="M14.5 14.5c.8 0 1.5.7 1.5 1.5a2 2 0 0 1-4 0c0-.8.7-1.5 1.5-1.5Z"/>
+        </svg>
+    """,
     "settings": """
         <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <line x1="4" y1="7" x2="20" y2="7"/>
-          <circle cx="9" cy="7" r="2.2" fill="#0F1219"/>
+          <circle cx="9" cy="7" r="2.2" fill="BGFILL"/>
           <line x1="4" y1="17" x2="20" y2="17"/>
-          <circle cx="15" cy="17" r="2.2" fill="#0F1219"/>
+          <circle cx="15" cy="17" r="2.2" fill="BGFILL"/>
+        </svg>
+    """,
+    "sliders": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" y1="6" x2="20" y2="6"/>
+          <line x1="4" y1="12" x2="20" y2="12"/>
+          <line x1="4" y1="18" x2="20" y2="18"/>
+          <circle cx="8" cy="6" r="1.8" fill="BGFILL"/>
+          <circle cx="16" cy="12" r="1.8" fill="BGFILL"/>
+          <circle cx="10" cy="18" r="1.8" fill="BGFILL"/>
         </svg>
     """,
     "about": """
@@ -314,6 +653,11 @@ _SVG_ICONS: dict[str, str] = {
           <circle cx="12" cy="12" r="9"/>
           <line x1="12" y1="16" x2="12" y2="11.5"/>
           <circle cx="12" cy="8.2" r="0.8" fill="COLOR" stroke="none"/>
+        </svg>
+    """,
+    "command": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3Z"/>
         </svg>
     """,
     "copy": """
@@ -362,6 +706,13 @@ _SVG_ICONS: dict[str, str] = {
           <line x1="12" y1="15" x2="12" y2="3"/>
         </svg>
     """,
+    "upload": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+    """,
     "external": """
         <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
@@ -388,6 +739,16 @@ _SVG_ICONS: dict[str, str] = {
           <polyline points="6 9 12 15 18 9"/>
         </svg>
     """,
+    "chevron_left": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="15 18 9 12 15 6"/>
+        </svg>
+    """,
+    "chevron_right": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="9 18 15 12 9 6"/>
+        </svg>
+    """,
     "shield": """
         <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>
@@ -405,14 +766,61 @@ _SVG_ICONS: dict[str, str] = {
           <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>
         </svg>
     """,
+    "plus": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="5" x2="12" y2="19"/>
+          <line x1="5" y1="12" x2="19" y2="12"/>
+        </svg>
+    """,
+    "edit": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 20h9"/>
+          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+        </svg>
+    """,
+    "play": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="6 4 20 12 6 20 6 4"/>
+        </svg>
+    """,
+    "stop": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="6" y="6" width="12" height="12" rx="2"/>
+        </svg>
+    """,
+    "lock": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="11" width="16" height="10" rx="2"/>
+          <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+        </svg>
+    """,
+    "unlock": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="11" width="16" height="10" rx="2"/>
+          <path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>
+        </svg>
+    """,
+    "x": """
+        <svg viewBox="0 0 24 24" fill="none" stroke="COLOR" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"/>
+          <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+    """,
 }
 
 
-@lru_cache(maxsize=128)
-def svg_pixmap(name: str, color: str = Palette.TEXT_PRIMARY, size: int = 18, dpr: float = 2.0) -> QPixmap:
+@lru_cache(maxsize=256)
+def svg_pixmap(
+    name: str,
+    color: str = Palette.TEXT_PRIMARY,
+    size: int = 18,
+    dpr: float = 2.0,
+    bg_fill: str | None = None,
+) -> QPixmap:
     """Render an SVG vector icon crisply at the requested logical size and DPR."""
     template = _SVG_ICONS.get(name, _SVG_ICONS["about"])
-    svg_str = template.replace("COLOR", color)
+    fill_col = bg_fill or Palette.BG_SIDEBAR
+    svg_str = template.replace("COLOR", color).replace("BGFILL", fill_col)
     px_size = max(12, int(round(size * dpr)))
     pix = QPixmap(px_size, px_size)
     pix.fill(Qt.GlobalColor.transparent)
@@ -428,8 +836,11 @@ def svg_pixmap(name: str, color: str = Palette.TEXT_PRIMARY, size: int = 18, dpr
 def svg_icon(name: str, color: str = Palette.TEXT_PRIMARY, size: int = 18) -> QIcon:
     """Create a multi-resolution QIcon from an embedded SVG vector glyph."""
     icon = QIcon()
+    bg_fill = Palette.BG_SIDEBAR
     for dpr in (1.0, 2.0):
-        icon.addPixmap(svg_pixmap(name, color=color, size=size, dpr=dpr))
+        icon.addPixmap(
+            svg_pixmap(name, color=color, size=size, dpr=dpr, bg_fill=bg_fill)
+        )
     return icon
 
 

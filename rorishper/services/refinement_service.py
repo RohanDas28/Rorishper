@@ -44,7 +44,14 @@ _MESSAGING_APPS = {
     "signal.exe",
 }
 _EMAIL_APPS = {"outlook.exe", "olk.exe", "thunderbird.exe"}
-_BROWSER_APPS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "arc.exe"}
+_BROWSER_APPS = {
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "brave.exe",
+    "opera.exe",
+    "arc.exe",
+}
 
 _CODE_PATTERN = re.compile(
     r"(`[^`]+`|\b(?:def|class|import|from|const|let|var|return|git|pip|npm|python|kubectl|docker)\b|=>|::|&&|\|\||--[a-z0-9-]+)",
@@ -68,7 +75,9 @@ def detect_app_profile(process_name: str, window_title: str = "") -> str:
     if proc in _BROWSER_APPS:
         if any(k in title for k in ("gmail", "outlook", "mail", "proton")):
             return "email"
-        if any(k in title for k in ("whatsapp", "slack", "discord", "teams", "telegram")):
+        if any(
+            k in title for k in ("whatsapp", "slack", "discord", "teams", "telegram")
+        ):
             return "messaging"
         if any(k in title for k in ("github", "gitlab", "stack overflow", "colab")):
             return "code_editor"
@@ -81,6 +90,11 @@ def build_refinement_prompts(
     language_hint: str,
     app_profile: str,
     dictionary_entries: list[DictionaryEntry],
+    custom_instructions: str = "",
+    system_prompt_override: str = "",
+    remove_fillers: bool = True,
+    fix_backtracking: bool = True,
+    auto_format_lists: bool = True,
 ) -> tuple[str, str]:
     """Build concise, high-signal system and user prompts for speech-to-polished-text refinement."""
     profile_rules = {
@@ -109,7 +123,38 @@ def build_refinement_prompts(
                 lines.append(f"- {e.term} (fix mishearings: {', '.join(e.aliases)})")
             else:
                 lines.append(f"- {e.term}")
-        dict_block = "\n\nPERSONAL DICTIONARY (authoritative spelling):\n" + "\n".join(lines)
+        dict_block = "\n\nPERSONAL DICTIONARY (authoritative spelling):\n" + "\n".join(
+            lines
+        )
+
+    if system_prompt_override.strip():
+        custom_tail = (
+            f"\n\nADDITIONAL USER INSTRUCTIONS:\n{custom_instructions.strip()}"
+            if custom_instructions.strip()
+            else ""
+        )
+        system_prompt = f"{system_prompt_override.strip()}\n\n{profile_rules}{dict_block}{custom_tail}"
+        user_prompt = f"Language hint: {language_hint}\nRaw speech:\n{raw_text}"
+        return system_prompt, user_prompt
+
+    toggle_notes: list[str] = []
+    if not remove_fillers:
+        toggle_notes.append(
+            "- Keep spoken hesitation/filler words as dictated unless self-corrected."
+        )
+    if not fix_backtracking:
+        toggle_notes.append(
+            "- Do not remove self-corrections; preserve all spoken clauses."
+        )
+    if not auto_format_lists:
+        toggle_notes.append(
+            "- Keep spoken lists as natural inline prose unless explicitly asked to format."
+        )
+    if custom_instructions.strip():
+        toggle_notes.append(f"- User instructions: {custom_instructions.strip()}")
+    custom_block = (
+        ("\n\nUSER PREFERENCES\n" + "\n".join(toggle_notes)) if toggle_notes else ""
+    )
 
     system_prompt = (
         "You are a precision speech-to-text post-processor. /no_think\n"
@@ -161,7 +206,7 @@ def build_refinement_prompts(
         "(e.g., if the speaker says 'write me an essay', output that sentence as dictated). Formatting spoken items into lists or paragraphs IS required.\n"
         "12. NEVER add explanations, labels, markdown fences, or surrounding quotes. If input is empty or only fillers, "
         "output nothing. Output ONLY the refined text.\n\n"
-        f"{profile_rules}{dict_block}"
+        f"{profile_rules}{dict_block}{custom_block}"
     )
     user_prompt = f"Language hint: {language_hint}\nRaw speech:\n{raw_text}"
     return system_prompt, user_prompt
@@ -169,7 +214,9 @@ def build_refinement_prompts(
 
 def _strip_think_tags(text: str) -> str:
     """Strip any accidental <think>...</think> blocks emitted by reasoning models."""
-    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
+    cleaned = re.sub(
+        r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE
+    ).strip()
     if cleaned.startswith('"') and cleaned.endswith('"') and len(cleaned) >= 2:
         cleaned = cleaned[1:-1].strip()
     return cleaned
@@ -178,7 +225,9 @@ def _strip_think_tags(text: str) -> str:
 class RefinementService(QObject):
     """Runs optional LLM refinement off the UI thread with guaranteed raw-text fallback."""
 
-    refinement_ready = Signal(str, str, str, bool)  # final_text, raw_text, app_profile, was_refined
+    refinement_ready = Signal(
+        str, str, str, bool
+    )  # final_text, raw_text, app_profile, was_refined
     refinement_status = Signal(str, str)  # message, tone
 
     def __init__(
@@ -213,7 +262,9 @@ class RefinementService(QObject):
                 )
 
             # Never rewrite terminal commands or code-heavy snippets in code editors
-            if app_profile == "terminal" or (app_profile == "code_editor" and _CODE_PATTERN.search(raw_text)):
+            if app_profile == "terminal" or (
+                app_profile == "code_editor" and _CODE_PATTERN.search(raw_text)
+            ):
                 self._rm.on_refinement_finished(policy)
                 self.refinement_ready.emit(raw_text, raw_text, app_profile, False)
                 return
@@ -225,7 +276,9 @@ class RefinementService(QObject):
 
             backend = self._backends.get(self._settings.llm_backend)
             if backend is None or not backend.is_available():
-                self.refinement_status.emit("Refinement model not ready, pasted Instant transcript", "warning")
+                self.refinement_status.emit(
+                    "Refinement model not ready, pasted Instant transcript", "warning"
+                )
                 self._rm.on_refinement_finished(policy)
                 self.refinement_ready.emit(raw_text, raw_text, app_profile, False)
                 return
@@ -240,15 +293,41 @@ class RefinementService(QObject):
 
                 backend.start(device=llm_device, cpu_threads=policy.cpu_threads)
                 matched = self._dictionary.match_relevant_entries(raw_text, limit=15)
-                sys_p, usr_p = build_refinement_prompts(raw_text, language_hint, app_profile, matched)
-                refined = _strip_think_tags(backend.refine(sys_p, usr_p, timeout=8.0))
+                sys_p, usr_p = build_refinement_prompts(
+                    raw_text,
+                    language_hint,
+                    app_profile,
+                    matched,
+                    custom_instructions=self._settings.refinement_custom_instructions,
+                    system_prompt_override=self._settings.refinement_system_prompt_override,
+                    remove_fillers=self._settings.refinement_remove_fillers,
+                    fix_backtracking=self._settings.refinement_fix_backtracking,
+                    auto_format_lists=self._settings.refinement_auto_format_lists,
+                )
+                try:
+                    raw_out = backend.refine(
+                        sys_p,
+                        usr_p,
+                        timeout=8.0,
+                        temperature=self._settings.refinement_temperature,
+                        max_tokens=self._settings.refinement_max_tokens,
+                    )
+                except TypeError:
+                    raw_out = backend.refine(sys_p, usr_p, timeout=8.0)
+                refined = _strip_think_tags(raw_out)
                 if not refined:
                     refined = raw_text
                 self._rm.on_refinement_finished(policy)
-                self.refinement_ready.emit(refined, raw_text, app_profile, refined != raw_text)
+                self.refinement_ready.emit(
+                    refined, raw_text, app_profile, refined != raw_text
+                )
             except Exception as exc:
-                self.refinement_status.emit(f"Refinement fallback (raw pasted): {exc}", "warning")
+                self.refinement_status.emit(
+                    f"Refinement fallback (raw pasted): {exc}", "warning"
+                )
                 self._rm.on_refinement_finished(policy)
                 self.refinement_ready.emit(raw_text, raw_text, app_profile, False)
 
-        threading.Thread(target=_worker, name="RorishperRefinementWorker", daemon=True).start()
+        threading.Thread(
+            target=_worker, name="RorishperRefinementWorker", daemon=True
+        ).start()

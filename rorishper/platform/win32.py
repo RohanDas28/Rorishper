@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 import ctypes
-from ctypes import wintypes
+import logging
 import os
-from pathlib import Path
 import sysconfig
+from ctypes import wintypes
+from pathlib import Path
 
 from rorishper.config.settings import VK_MAP, normalize_key_token
 from rorishper.constants import APP_USER_MODEL_ID, MUTEX_NAME, WAKE_EVENT_NAME
+
+_logger = logging.getLogger(__name__)
+
+
+def _close_handle(k32: object, handle: object) -> None:
+    try:
+        k32.CloseHandle(handle)  # type: ignore[attr-defined]
+    except (OSError, ValueError) as exc:
+        _logger.debug("CloseHandle failed: %s", exc)
+
 
 _CUDA_DLL_HANDLES: list[object] = []
 _CUDA_REGISTERED = False
@@ -21,8 +32,8 @@ def set_windows_app_user_model_id(app_id: str = APP_USER_MODEL_ID) -> None:
         return
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
-    except Exception:
-        pass
+    except (AttributeError, OSError) as exc:
+        _logger.debug("SetCurrentProcessExplicitAppUserModelID skipped: %s", exc)
 
 
 def register_cuda_dll_dirs() -> None:
@@ -58,7 +69,9 @@ def register_cuda_dll_dirs() -> None:
 class SingleInstanceGuard:
     """Enforce a single running Rorishper instance using a Windows named mutex and wake event."""
 
-    def __init__(self, mutex_name: str = MUTEX_NAME, wake_event_name: str = WAKE_EVENT_NAME):
+    def __init__(
+        self, mutex_name: str = MUTEX_NAME, wake_event_name: str = WAKE_EVENT_NAME
+    ):
         self.mutex_name = mutex_name
         self.wake_event_name = wake_event_name
         self._mutex_handle = None
@@ -71,7 +84,12 @@ class SingleInstanceGuard:
         k32.CreateMutexW.restype = wintypes.HANDLE
         k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
         k32.CreateEventW.restype = wintypes.HANDLE
-        k32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+        k32.CreateEventW.argtypes = [
+            ctypes.c_void_p,
+            wintypes.BOOL,
+            wintypes.BOOL,
+            wintypes.LPCWSTR,
+        ]
         k32.CloseHandle.restype = wintypes.BOOL
         k32.CloseHandle.argtypes = [wintypes.HANDLE]
 
@@ -83,7 +101,9 @@ class SingleInstanceGuard:
             self._signal_existing_instance()
             return False
         self._mutex_handle = handle
-        self._wake_event_handle = k32.CreateEventW(None, False, False, self.wake_event_name)
+        self._wake_event_handle = k32.CreateEventW(
+            None, False, False, self.wake_event_name
+        )
         return True
 
     def _signal_existing_instance(self) -> None:
@@ -123,16 +143,10 @@ class SingleInstanceGuard:
         for attr in ("_wake_event_handle", "_mutex_handle"):
             handle = getattr(self, attr, None)
             if handle:
-                try:
-                    k32.CloseHandle(handle)
-                except Exception:
-                    pass
+                _close_handle(k32, handle)
                 setattr(self, attr, None)
 
 
-# ============================================================================
-# Win32 Keyboard State & SendInput Structures
-# ============================================================================
 class _MOUSEINPUT(ctypes.Structure):
     _fields_ = [
         ("dx", wintypes.LONG),
@@ -189,13 +203,16 @@ if os.name == "nt":
         _u32.GetForegroundWindow.restype = wintypes.HWND
         _u32.GetForegroundWindow.argtypes = []
         _u32.GetWindowThreadProcessId.restype = wintypes.DWORD
-        _u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        _u32.GetWindowThreadProcessId.argtypes = [
+            wintypes.HWND,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
         _u32.IsClipboardFormatAvailable.restype = wintypes.BOOL
         _u32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
         _u32.GetClipboardSequenceNumber.restype = wintypes.DWORD
         _u32.GetClipboardSequenceNumber.argtypes = []
-    except Exception:
-        pass
+    except (AttributeError, OSError) as exc:
+        _logger.debug("GetClipboardSequenceNumber setup skipped: %s", exc)
 
 
 def get_token_vks(token: str) -> list[int]:
@@ -213,7 +230,10 @@ def is_key_down(token: str) -> bool:
     """Check whether a key token is physically held down using Win32 GetAsyncKeyState."""
     if os.name != "nt":
         return False
-    return any(bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000) for vk in get_token_vks(token))
+    return any(
+        bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+        for vk in get_token_vks(token)
+    )
 
 
 def is_vk_down(vk: int) -> bool:
@@ -242,7 +262,9 @@ def _is_process_elevated(pid: int | None = None) -> bool:
             own_handle = True
         if not proc_handle:
             return False
-        if not adv.OpenProcessToken(proc_handle, TOKEN_QUERY, ctypes.byref(token_handle)):
+        if not adv.OpenProcessToken(
+            proc_handle, TOKEN_QUERY, ctypes.byref(token_handle)
+        ):
             return False
         elevation = wintypes.DWORD()
         ret_len = wintypes.DWORD()
@@ -258,15 +280,9 @@ def _is_process_elevated(pid: int | None = None) -> bool:
         return False
     finally:
         if token_handle:
-            try:
-                k32.CloseHandle(token_handle)
-            except Exception:
-                pass
+            _close_handle(k32, token_handle)
         if own_handle and proc_handle:
-            try:
-                k32.CloseHandle(proc_handle)
-            except Exception:
-                pass
+            _close_handle(k32, proc_handle)
 
 
 def is_foreground_blocked_by_uipi() -> bool:
@@ -297,7 +313,9 @@ def send_ctrl_v_via_sendinput() -> bool:
     VK_CONTROL = 0x11
     VK_V = 0x56
 
-    ctrl_physically_down = is_vk_down(VK_CONTROL) or is_vk_down(0xA2) or is_vk_down(0xA3)
+    ctrl_physically_down = (
+        is_vk_down(VK_CONTROL) or is_vk_down(0xA2) or is_vk_down(0xA3)
+    )
     events: list[tuple[int, int]] = []
     if not ctrl_physically_down:
         events.append((VK_CONTROL, 0))
@@ -309,7 +327,9 @@ def send_ctrl_v_via_sendinput() -> bool:
     arr = (_INPUT * len(events))()
     for idx, (vk, flags) in enumerate(events):
         arr[idx].type = INPUT_KEYBOARD
-        arr[idx].union.ki = _KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)
+        arr[idx].union.ki = _KEYBDINPUT(
+            wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0
+        )
 
     sent = ctypes.windll.user32.SendInput(len(events), arr, ctypes.sizeof(_INPUT))
     return sent == len(events)
@@ -333,21 +353,29 @@ def get_clipboard_sequence_number() -> int:
         return 0
 
 
-def apply_dark_rounded_window(hwnd: int, border_bgr: int | None = None, dark: bool = True) -> None:
+def apply_dark_rounded_window(
+    hwnd: int, border_bgr: int | None = None, dark: bool = True
+) -> None:
     """Apply Windows 11 dark/light title bar, rounded corners, and optional subtle border color."""
     if os.name != "nt" or not hwnd:
         return
     try:
         dwm = ctypes.windll.dwmapi
         dark_mode = ctypes.c_int(1 if dark else 0)
-        dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), 20, ctypes.byref(dark_mode), ctypes.sizeof(dark_mode))
+        dwm.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), 20, ctypes.byref(dark_mode), ctypes.sizeof(dark_mode)
+        )
         corner = ctypes.c_int(2)  # DWMWCP_ROUND
-        dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), 33, ctypes.byref(corner), ctypes.sizeof(corner))
+        dwm.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), 33, ctypes.byref(corner), ctypes.sizeof(corner)
+        )
         if border_bgr is not None:
             col = ctypes.c_uint(border_bgr)
-            dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), 34, ctypes.byref(col), ctypes.sizeof(col))
-    except Exception:
-        pass
+            dwm.DwmSetWindowAttribute(
+                wintypes.HWND(hwnd), 34, ctypes.byref(col), ctypes.sizeof(col)
+            )
+    except (AttributeError, OSError) as exc:
+        _logger.debug("DWM window attribute skipped: %s", exc)
 
 
 def is_dwm_composition_enabled() -> bool:
@@ -359,13 +387,17 @@ def is_dwm_composition_enabled() -> bool:
         hr = ctypes.windll.dwmapi.DwmIsCompositionEnabled(ctypes.byref(enabled))
         if hr == 0:
             return bool(enabled.value)
-    except Exception:
-        pass
+    except (AttributeError, OSError) as exc:
+        _logger.debug("DwmIsCompositionEnabled skipped: %s", exc)
     return True
 
 
-def apply_overlay_window_styles(hwnd: int) -> bool:
-    """Ensure the floating overlay never activates or captures mouse clicks on Windows."""
+def apply_overlay_window_styles(
+    hwnd: int,
+    click_through: bool = True,
+    always_on_top: bool = True,
+) -> bool:
+    """Ensure floating widgets never activate/steal keyboard focus on Windows."""
     if os.name != "nt" or not hwnd:
         return False
     try:
@@ -375,17 +407,22 @@ def apply_overlay_window_styles(hwnd: int) -> bool:
         WS_EX_TRANSPARENT = 0x00000020
         WS_EX_TOOLWINDOW = 0x00000080
         HWND_TOPMOST = wintypes.HWND(-1)
+        HWND_NOTOPMOST = wintypes.HWND(-2)
         SWP_NOMOVE = 0x0002
         SWP_NOSIZE = 0x0001
         SWP_NOACTIVATE = 0x0010
 
         style = user32.GetWindowLongW(wintypes.HWND(hwnd), GWL_EXSTYLE)
-        new_style = style | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW
+        new_style = style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+        if click_through:
+            new_style |= WS_EX_TRANSPARENT
+        else:
+            new_style &= ~WS_EX_TRANSPARENT
         if new_style != style:
             user32.SetWindowLongW(wintypes.HWND(hwnd), GWL_EXSTYLE, new_style)
         user32.SetWindowPos(
             wintypes.HWND(hwnd),
-            HWND_TOPMOST,
+            HWND_TOPMOST if always_on_top else HWND_NOTOPMOST,
             0,
             0,
             0,
@@ -397,6 +434,23 @@ def apply_overlay_window_styles(hwnd: int) -> bool:
         return False
 
 
+def is_windows_dark_theme() -> bool:
+    """Read Windows AppsUseLightTheme preference without extra dependencies."""
+    if os.name != "nt":
+        return True
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        ) as key:
+            val, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            return int(val) == 0
+    except Exception:
+        return True
+
+
 def show_native_message_box(title: str, message: str, error: bool = True) -> None:
     """Display a Win32 message box without requiring any GUI toolkit."""
     if os.name != "nt":
@@ -404,13 +458,10 @@ def show_native_message_box(title: str, message: str, error: bool = True) -> Non
     try:
         flags = 0x00000010 if error else 0x00000040  # MB_ICONERROR / MB_ICONINFORMATION
         ctypes.windll.user32.MessageBoxW(None, message, title, flags)
-    except Exception:
-        pass
+    except (AttributeError, OSError) as exc:
+        _logger.debug("MessageBoxW failed: %s", exc)
 
 
-# ============================================================================
-# Power Status, Process Priority, Process List & Foreground App Detection
-# ============================================================================
 class _SYSTEM_POWER_STATUS(ctypes.Structure):
     _fields_ = [
         ("ACLineStatus", ctypes.c_byte),
@@ -506,11 +557,15 @@ def get_foreground_app_info() -> dict[str, str]:
         exe_path = ""
         proc_name = ""
         if pid.value:
-            proc_handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+            proc_handle = k32.OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value
+            )
             if proc_handle:
                 size = wintypes.DWORD(1024)
                 pbuf = ctypes.create_unicode_buffer(1024)
-                if k32.QueryFullProcessImageNameW(proc_handle, 0, pbuf, ctypes.byref(size)):
+                if k32.QueryFullProcessImageNameW(
+                    proc_handle, 0, pbuf, ctypes.byref(size)
+                ):
                     exe_path = pbuf.value
                     proc_name = Path(exe_path).name.lower()
         return {
@@ -522,10 +577,84 @@ def get_foreground_app_info() -> dict[str, str]:
         return {"process_name": "", "window_title": "", "exe_path": ""}
     finally:
         if proc_handle:
-            try:
-                k32.CloseHandle(proc_handle)
-            except Exception:
-                pass
+            _close_handle(k32, proc_handle)
+
+
+class _MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", wintypes.DWORD),
+        ("dwMemoryLoad", wintypes.DWORD),
+        ("ullTotalPhys", ctypes.c_uint64),
+        ("ullAvailPhys", ctypes.c_uint64),
+        ("ullTotalPageFile", ctypes.c_uint64),
+        ("ullAvailPageFile", ctypes.c_uint64),
+        ("ullTotalVirtual", ctypes.c_uint64),
+        ("ullAvailVirtual", ctypes.c_uint64),
+        ("ullAvailExtendedVirtual", ctypes.c_uint64),
+    ]
+
+
+def get_system_memory_status() -> dict[str, int]:
+    """Return total, used, free RAM (MB) and load percentage via Win32 GlobalMemoryStatusEx."""
+    default = {"total_mb": 0, "used_mb": 0, "free_mb": 0, "pct": 0}
+    if os.name != "nt":
+        return default
+    try:
+        stat = _MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+            return default
+        total_mb = int(stat.ullTotalPhys // (1024 * 1024))
+        free_mb = int(stat.ullAvailPhys // (1024 * 1024))
+        used_mb = max(0, total_mb - free_mb)
+        return {
+            "total_mb": total_mb,
+            "used_mb": used_mb,
+            "free_mb": free_mb,
+            "pct": max(0, min(100, int(stat.dwMemoryLoad))),
+        }
+    except Exception:
+        return default
+
+
+class CpuUsageSampler:
+    """Lightweight, non-blocking Windows system CPU percentage sampler via GetSystemTimes."""
+
+    def __init__(self) -> None:
+        self._prev_idle: int | None = None
+        self._prev_total: int | None = None
+
+    @staticmethod
+    def _ft_to_int(ft: wintypes.FILETIME) -> int:
+        return (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
+
+    def sample_pct(self) -> float:
+        if os.name != "nt":
+            return 0.0
+        try:
+            idle = wintypes.FILETIME()
+            kernel = wintypes.FILETIME()
+            user = wintypes.FILETIME()
+            if not ctypes.windll.kernel32.GetSystemTimes(
+                ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)
+            ):
+                return 0.0
+            idle_val = self._ft_to_int(idle)
+            total_val = self._ft_to_int(kernel) + self._ft_to_int(user)
+            if self._prev_idle is None or self._prev_total is None:
+                self._prev_idle = idle_val
+                self._prev_total = total_val
+                return 0.0
+            d_idle = idle_val - self._prev_idle
+            d_total = total_val - self._prev_total
+            self._prev_idle = idle_val
+            self._prev_total = total_val
+            if d_total <= 0:
+                return 0.0
+            busy = max(0.0, float(d_total - d_idle))
+            return round(min(100.0, (busy / float(d_total)) * 100.0), 1)
+        except Exception:
+            return 0.0
 
 
 def get_running_process_names() -> set[str]:
@@ -554,7 +683,4 @@ def get_running_process_names() -> set[str]:
         return names
     finally:
         if snap and snap != INVALID_HANDLE_VALUE:
-            try:
-                k32.CloseHandle(snap)
-            except Exception:
-                pass
+            _close_handle(k32, snap)

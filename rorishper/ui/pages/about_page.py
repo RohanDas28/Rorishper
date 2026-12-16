@@ -1,12 +1,12 @@
-"""About page displaying Rorishper identity, runtime diagnostics, privacy, and author link."""
+"""About & Diagnostics page: identity, runtime diagnostics, privacy highlights, and Setup Wizard trigger."""
 
 from __future__ import annotations
 
+import os
 import platform
-import sys
 import webbrowser
 
-from PySide6.QtCore import Qt, qVersion
+from PySide6.QtCore import Qt, Signal, qVersion
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -18,15 +18,30 @@ from PySide6.QtWidgets import (
 )
 
 from rorishper import __version__
-from rorishper.constants import APP_NAME, APP_TAGLINE, AUTHOR_NAME, AUTHOR_URL, CONFIG_PATH
+from rorishper.constants import (
+    APP_DATA_DIR,
+    APP_NAME,
+    APP_TAGLINE,
+    AUTHOR_NAME,
+    AUTHOR_URL,
+    CONFIG_PATH,
+)
 from rorishper.ui.styles.theme import Palette, load_brand_pixmap, ui_font
 from rorishper.ui.widgets.animated_controls import AnimatedButton
 
 
 class AboutPage(QWidget):
-    """Information and runtime environment summary page."""
+    """Information, runtime environment diagnostics, and onboarding re-launch page."""
 
-    def __init__(self, version_info: dict, cache_root: str, cuda_available: bool, parent: QWidget | None = None):
+    rerun_setup_requested = Signal()
+
+    def __init__(
+        self,
+        version_info: dict,
+        cache_root: str,
+        cuda_available: bool,
+        parent: QWidget | None = None,
+    ):
         super().__init__(parent)
 
         outer = QVBoxLayout(self)
@@ -73,21 +88,33 @@ class AboutPage(QWidget):
         info_col.addLayout(title_row)
 
         sub = QLabel(APP_TAGLINE)
-        sub.setStyleSheet("color: #9AA2B8; font-size: 12.5px;")
+        sub.setObjectName("MutedText")
+        sub.setStyleSheet(f"color: {Palette.TEXT_SECONDARY}; font-size: 12.5px;")
         info_col.addWidget(sub)
 
         meta = QLabel(
-            f"Release {version_info.get('release_date', '2026-12-09')}"
+            f"Release {version_info.get('release_date', '2026-12-15')}"
             + (f" · Commit {commit}" if commit else "")
             + f" · Created by {AUTHOR_NAME}"
         )
-        meta.setStyleSheet("color: #6B738B; font-size: 11.5px;")
+        meta.setStyleSheet(f"color: {Palette.TEXT_MUTED}; font-size: 11.5px;")
         info_col.addWidget(meta)
         h_layout.addLayout(info_col, 1)
 
-        site_btn = AnimatedButton("rohandas.is-a.dev", variant="secondary", icon_name="external")
-        site_btn.clicked.connect(lambda: webbrowser.open(AUTHOR_URL))
-        h_layout.addWidget(site_btn)
+        btn_col = QVBoxLayout()
+        btn_col.setSpacing(6)
+        self._wizard_btn = AnimatedButton(
+            "Run Setup Wizard", variant="primary", icon_name="sparkles"
+        )
+        self._wizard_btn.clicked.connect(self.rerun_setup_requested.emit)
+        btn_col.addWidget(self._wizard_btn)
+
+        self._site_btn = AnimatedButton(
+            "rohandas.is-a.dev", variant="secondary", icon_name="external"
+        )
+        self._site_btn.clicked.connect(lambda: webbrowser.open(AUTHOR_URL))
+        btn_col.addWidget(self._site_btn)
+        h_layout.addLayout(btn_col)
         layout.addWidget(hero)
 
         # Runtime & Hardware Diagnostics
@@ -97,9 +124,19 @@ class AboutPage(QWidget):
         d_layout.setContentsMargins(18, 15, 18, 15)
         d_layout.setSpacing(10)
 
+        d_hdr_row = QHBoxLayout()
         d_hdr = QLabel("RUNTIME ENVIRONMENT")
         d_hdr.setObjectName("SectionMicroLabel")
-        d_layout.addWidget(d_hdr)
+        d_hdr_row.addWidget(d_hdr)
+        d_hdr_row.addStretch()
+
+        self._open_data_btn = AnimatedButton(
+            "Open AppData", variant="ghost", icon_name="external"
+        )
+        self._open_data_btn.setFixedHeight(26)
+        self._open_data_btn.clicked.connect(self._open_appdata_dir)
+        d_hdr_row.addWidget(self._open_data_btn)
+        d_layout.addLayout(d_hdr_row)
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(18)
@@ -111,13 +148,17 @@ class AboutPage(QWidget):
         rows = [
             ("Framework", f"PySide6 {pyside_ver} (Qt {qVersion()})"),
             ("Python", f"{platform.python_version()} ({platform.machine()})"),
-            ("Compute Hardware", "NVIDIA CUDA detected (FP16)" if cuda_available else "CPU mode (INT8)"),
+            (
+                "Compute Hardware",
+                "NVIDIA CUDA detected (FP16)" if cuda_available else "CPU mode (INT8)",
+            ),
             ("AI Runtime", "Built-in llama.cpp (no Ollama required)"),
             ("Settings File", str(CONFIG_PATH)),
+            ("AppData Directory", str(APP_DATA_DIR)),
             ("Model Cache", cache_root),
         ]
         self._runtime_device_lbl: QLabel | None = None
-        self._ai_runtime_lbl: QLabel | None = None
+        self._value_labels: list[QLabel] = []
         for r_idx, (k, v) in enumerate(rows):
             k_lbl = QLabel(k)
             k_lbl.setObjectName("MutedText")
@@ -128,10 +169,9 @@ class AboutPage(QWidget):
             v_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             grid.addWidget(k_lbl, r_idx, 0, Qt.AlignmentFlag.AlignTop)
             grid.addWidget(v_lbl, r_idx, 1)
+            self._value_labels.append(v_lbl)
             if k == "Compute Hardware":
                 self._runtime_device_lbl = v_lbl
-            elif k == "AI Runtime":
-                self._ai_runtime_lbl = v_lbl
 
         d_layout.addLayout(grid)
         layout.addWidget(diag)
@@ -148,9 +188,18 @@ class AboutPage(QWidget):
         a_layout.addWidget(a_hdr)
 
         highlights = [
-            ("100% Local Speech Processing", "Audio capture and Faster-Whisper inference never leave your Windows PC."),
-            ("Hardware Hotkey Polling", "Uses Win32 GetAsyncKeyState polling with hold-delay and extra-key protection, immune to hook timeouts."),
-            ("Focus-Safe Insertion & Overlay", "Win32 SendInput + UIPI elevation check preserves clipboard contents; WS_EX_NOACTIVATE keeps your editor focused."),
+            (
+                "100% Local Speech Processing",
+                "Audio capture and Faster-Whisper inference never leave your Windows PC.",
+            ),
+            (
+                "Hardware Hotkey Polling",
+                "Uses Win32 GetAsyncKeyState polling with configurable hold-delay and toggle support.",
+            ),
+            (
+                "Focus-Safe Insertion & Overlay",
+                "Win32 SendInput + UIPI elevation check preserves clipboard contents; WS_EX_NOACTIVATE keeps your editor focused.",
+            ),
         ]
         for title_txt, desc_txt in highlights:
             item_col = QVBoxLayout()
@@ -171,12 +220,30 @@ class AboutPage(QWidget):
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
 
+    @staticmethod
+    def _open_appdata_dir() -> None:
+        APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            os.startfile(str(APP_DATA_DIR))
+
     def update_compute_status(self, device: str | None, cuda_available: bool) -> None:
         if self._runtime_device_lbl is None:
             return
         if device == "cuda":
             self._runtime_device_lbl.setText("NVIDIA CUDA active (float16)")
         elif device == "cpu":
-            self._runtime_device_lbl.setText("CPU active (int8)" + (" · CUDA hardware detected" if cuda_available else ""))
+            self._runtime_device_lbl.setText(
+                "CPU active (int8)"
+                + (" · CUDA hardware detected" if cuda_available else "")
+            )
         else:
-            self._runtime_device_lbl.setText("NVIDIA CUDA available (FP16)" if cuda_available else "CPU mode (INT8)")
+            self._runtime_device_lbl.setText(
+                "NVIDIA CUDA available (FP16)" if cuda_available else "CPU mode (INT8)"
+            )
+
+    def refresh_theme(self) -> None:
+        self._wizard_btn.set_variant("primary", icon_name="sparkles")
+        self._site_btn.set_variant("secondary", icon_name="external")
+        self._open_data_btn.set_variant("ghost", icon_name="external")
+        for lbl in self._value_labels:
+            lbl.setStyleSheet(f"color: {Palette.TEXT_PRIMARY}; font-size: 12px;")

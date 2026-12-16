@@ -1,6 +1,6 @@
 {
-  "version": "2.2.3",
+  "version": "2.3.0",
   "commit": "",
-  "release_date": "2026-12-15",
-  "description": "Fix model sleep, tray icon state sync, and GPU wake tracking after unload or Smart Dictation refinement"
+  "release_date": "2026-12-16",
+  "description": "UI redesign and simplification: remove Performance HUD, Quick Controls dock, and System & Perf page; fix indicator horizontal lines; streamline settings and de-slop codebase"
 }

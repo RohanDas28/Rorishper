@@ -67,6 +67,9 @@ class FakeTranscriptionService:
     def set_language(self, lang: str) -> None:
         self.language = lang
 
+    def set_auto_punctuation(self, enabled: bool) -> None:
+        self.auto_punctuation = bool(enabled)
+
     def request_load(self, model_name: str, force: bool = False, quiet_status: bool = False) -> bool:
         self.load_requests.append((model_name, force))
         return True
@@ -193,26 +196,25 @@ class PySide6UITests(unittest.TestCase):
                 self._app.processEvents()
                 self.assertEqual(ctrl.state_mgr.state, "ready")
 
-                # Rapid page switching back and forth across all pages
-                for page in ("history", "settings", "about", "home", "settings", "history", "home"):
+                # Rapid page switching back and forth across all 8 pages
+                for page in ("history", "dictionary", "voice", "ai", "widgets", "appearance", "about", "overview"):
                     win.navigate_to(page, animate=True)
                     self._app.processEvents()
-                self.assertEqual(win.stack.currentWidget(), win.home_page)
+                self.assertEqual(win.stack.currentWidget(), win.overview_page)
 
-                # Simulate transcription result -> updates Home & History
-                ctrl.settings.update(paste=False)
+                # Simulate transcription result -> updates Overview & History
+                ctrl.settings.update(paste=False, operating_mode="instant")
                 fake_trans.transcription_ready.emit("Hello Rorishper", "English", "cuda", 0)
                 self._app.processEvents()
-                self.assertEqual(win.home_page._transcript_edit.toPlainText(), "Hello Rorishper")
+                self.assertEqual(win.overview_page._transcript_edit.toPlainText(), "Hello Rorishper")
                 self.assertEqual(win.history_page.entry_count(), 1)
 
-                # Change settings via SettingsPage controls and confirm persistence
-                win.navigate_to("settings", animate=False)
-                win.settings_page.style_selector.set_selected(ANIMATION_STYLES[2], emit=True)
-                win.settings_page.overlay_style_selector._on_card_clicked("Spectrum Dock")
-                win.settings_page.overlay_position_selector.set_selected("top_center", emit=True)
-                win.settings_page.model_combo.setCurrentText("small")
-                win.settings_page.idle_switch.setChecked(False)
+                # Change settings across new dedicated pages and confirm persistence
+                win.appearance_page.style_selector.set_selected(ANIMATION_STYLES[2], emit=True)
+                win.widgets_page.overlay_style_selector._on_card_clicked("Spectrum Dock")
+                idx_top = win.widgets_page._anchor_combo.findData("top_center")
+                win.widgets_page._anchor_combo.setCurrentIndex(idx_top)
+                win.voice_page.model_combo.setCurrentText("small")
                 self._app.processEvents()
 
                 reloaded = SettingsManager(config_path=cfg_path, backup_path=bak_path)
@@ -220,7 +222,6 @@ class PySide6UITests(unittest.TestCase):
                 self.assertEqual(reloaded.overlay_style, "Spectrum Dock")
                 self.assertEqual(reloaded.overlay_position, "top_center")
                 self.assertEqual(reloaded.model, "small")
-                self.assertFalse(reloaded.idle_unload)
 
                 # Close minimizes to tray when tray is available
                 if ctrl.tray.is_available():
@@ -228,10 +229,19 @@ class PySide6UITests(unittest.TestCase):
                     win.closeEvent(ev)
                     self.assertFalse(ev.isAccepted())
 
-                # Verify sizes & resize stability
-                win.resize(1100, 740)
+                # Verify sizes, compact sidebar alignment & resize stability
+                self.assertGreaterEqual(win.minimumWidth(), 980)
+                win.set_sidebar_mode("compact")
                 self._app.processEvents()
-                win.resize(760, 540)
+                active_btn = win.sidebar._buttons[win.sidebar._current_key]
+                self.assertAlmostEqual(win.sidebar._indicator._y, float(active_btn.y()), delta=2.0)
+                self.assertEqual(win.sidebar._nav_container.width(), active_btn.width())
+                win.set_sidebar_mode("expanded")
+                self._app.processEvents()
+
+                win.resize(1200, 780)
+                self._app.processEvents()
+                win.resize(980, 660)
                 self._app.processEvents()
 
                 ctrl.shutdown()

@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 import json
+import logging
 import os
-from pathlib import Path
 import socket
 import subprocess
 import threading
 import time
 import urllib.error
 import urllib.request
+from abc import ABC, abstractmethod
 
 from rorishper.config.settings import SettingsManager
 from rorishper.services.runtime_downloader import RuntimeDownloader
@@ -40,24 +40,26 @@ class LLMBackend(ABC):
 
     @property
     @abstractmethod
-    def name(self) -> str:
-        ...
+    def name(self) -> str: ...
 
     @abstractmethod
-    def is_available(self) -> bool:
-        ...
+    def is_available(self) -> bool: ...
 
     @abstractmethod
-    def start(self, device: str, cpu_threads: int) -> None:
-        ...
+    def start(self, device: str, cpu_threads: int) -> None: ...
 
     @abstractmethod
-    def refine(self, system_prompt: str, user_prompt: str, timeout: float = 8.0) -> str:
-        ...
+    def refine(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        timeout: float = 8.0,
+        temperature: float = 0.1,
+        max_tokens: int = 512,
+    ) -> str: ...
 
     @abstractmethod
-    def stop(self) -> None:
-        ...
+    def stop(self) -> None: ...
 
 
 class LlamaCppServerBackend(LLMBackend):
@@ -83,7 +85,9 @@ class LlamaCppServerBackend(LLMBackend):
         exe = self._downloader.get_llama_server_path()
         model_path = self._downloader.get_model_path(self._settings.llm_model)
         if not exe or not model_path:
-            raise RuntimeError("Local llama.cpp runtime or GGUF model is not installed.")
+            raise RuntimeError(
+                "Local llama.cpp runtime or GGUF model is not installed."
+            )
 
         with self._lock:
             if (
@@ -136,7 +140,9 @@ class LlamaCppServerBackend(LLMBackend):
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 self.stop()
-                raise RuntimeError(f"llama-server exited early with code {proc.returncode}")
+                raise RuntimeError(
+                    f"llama-server exited early with code {proc.returncode}"
+                )
             try:
                 with urllib.request.urlopen(health_url, timeout=1.0) as resp:
                     if resp.status == 200:
@@ -153,12 +159,19 @@ class LlamaCppServerBackend(LLMBackend):
             try:
                 if self.is_available():
                     self.start(device=device, cpu_threads=cpu_threads)
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).debug("LLM prewarm skipped: %s", exc)
 
         threading.Thread(target=_warm, name="RorishperLLMPrewarm", daemon=True).start()
 
-    def refine(self, system_prompt: str, user_prompt: str, timeout: float = 8.0) -> str:
+    def refine(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        timeout: float = 8.0,
+        temperature: float = 0.1,
+        max_tokens: int = 512,
+    ) -> str:
         with self._lock:
             port = self._port
             proc = self._proc
@@ -170,8 +183,8 @@ class LlamaCppServerBackend(LLMBackend):
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "temperature": 0.1,
-            "max_tokens": 512,
+            "temperature": max(0.0, min(1.0, float(temperature))),
+            "max_tokens": max(64, min(2048, int(max_tokens))),
             "stream": False,
         }
         req = urllib.request.Request(
@@ -199,8 +212,10 @@ class LlamaCppServerBackend(LLMBackend):
                 try:
                     proc.kill()
                     proc.wait(timeout=1.0)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).debug(
+                        "llama-server kill wait error: %s", exc
+                    )
 
     def stop(self) -> None:
         with self._lock:
@@ -218,7 +233,9 @@ class OllamaBackend(LLMBackend):
         return "ollama"
 
     def is_available(self) -> bool:
-        base = str(self._settings.get("ollama_url", "http://127.0.0.1:11434")).rstrip("/")
+        base = str(self._settings.get("ollama_url", "http://127.0.0.1:11434")).rstrip(
+            "/"
+        )
         try:
             with urllib.request.urlopen(f"{base}/api/tags", timeout=1.2) as resp:
                 return resp.status == 200
@@ -229,8 +246,17 @@ class OllamaBackend(LLMBackend):
         if not self.is_available():
             raise RuntimeError("Ollama server is not reachable.")
 
-    def refine(self, system_prompt: str, user_prompt: str, timeout: float = 8.0) -> str:
-        base = str(self._settings.get("ollama_url", "http://127.0.0.1:11434")).rstrip("/")
+    def refine(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        timeout: float = 8.0,
+        temperature: float = 0.1,
+        max_tokens: int = 512,
+    ) -> str:
+        base = str(self._settings.get("ollama_url", "http://127.0.0.1:11434")).rstrip(
+            "/"
+        )
         model = str(self._settings.get("ollama_model", "qwen3:4b"))
         keep_alive = "0" if self._settings.llm_unload_policy == "immediate" else "60s"
         payload = {
@@ -241,7 +267,10 @@ class OllamaBackend(LLMBackend):
             ],
             "stream": False,
             "keep_alive": keep_alive,
-            "options": {"temperature": 0.1},
+            "options": {
+                "temperature": max(0.0, min(1.0, float(temperature))),
+                "num_predict": max(64, min(2048, int(max_tokens))),
+            },
         }
         req = urllib.request.Request(
             f"{base}/api/chat",
@@ -274,14 +303,25 @@ class CloudOpenAICompatBackend(LLMBackend):
 
     def start(self, device: str, cpu_threads: int) -> None:
         if self._settings.offline_only:
-            raise RuntimeError("Cloud backend blocked because Offline-Only Mode is enabled.")
+            raise RuntimeError(
+                "Cloud backend blocked because Offline-Only Mode is enabled."
+            )
         if not self.is_available():
             raise RuntimeError("Cloud API key is not configured.")
 
-    def refine(self, system_prompt: str, user_prompt: str, timeout: float = 10.0) -> str:
+    def refine(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        timeout: float = 10.0,
+        temperature: float = 0.1,
+        max_tokens: int = 512,
+    ) -> str:
         if self._settings.offline_only:
             raise RuntimeError("Offline-Only Mode is enabled.")
-        base = str(self._settings.get("cloud_api_url", "https://api.openai.com/v1")).rstrip("/")
+        base = str(
+            self._settings.get("cloud_api_url", "https://api.openai.com/v1")
+        ).rstrip("/")
         key = str(self._settings.get("cloud_api_key", "")).strip()
         model = str(self._settings.get("cloud_model", "gpt-4o-mini")).strip()
         payload = {
@@ -290,8 +330,8 @@ class CloudOpenAICompatBackend(LLMBackend):
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "temperature": 0.1,
-            "max_tokens": 512,
+            "temperature": max(0.0, min(1.0, float(temperature))),
+            "max_tokens": max(64, min(2048, int(max_tokens))),
         }
         req = urllib.request.Request(
             f"{base}/chat/completions",

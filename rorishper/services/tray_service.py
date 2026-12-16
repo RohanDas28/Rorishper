@@ -18,6 +18,7 @@ class TrayService(QObject):
     _ANIMATED_STATES = ("listening", "transcribing", "loading")
 
     show_requested = Signal()
+    command_palette_requested = Signal()
     preview_overlay_requested = Signal()
     reload_model_requested = Signal()
     quit_requested = Signal()
@@ -60,6 +61,10 @@ class TrayService(QObject):
         self._menu.addAction(self._status_action)
 
         self._menu.addSeparator()
+
+        cmd_action = QAction("Command Palette", self._menu)
+        cmd_action.triggered.connect(self.command_palette_requested.emit)
+        self._menu.addAction(cmd_action)
 
         preview_action = QAction("Preview Floating Widget", self._menu)
         preview_action.triggered.connect(self.preview_overlay_requested.emit)
@@ -132,19 +137,33 @@ class TrayService(QObject):
         if state == "listening":
             pulse = frame % 3
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(Palette.ACCENT_COBALT), 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setPen(
+                QPen(
+                    QColor(Palette.ACCENT_COBALT),
+                    3.0,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                )
+            )
             painter.drawArc(QRectF(10, 16, 12, 20), 105 * 16, 150 * 16)
             painter.drawArc(QRectF(42, 16, 12, 20), 285 * 16, 150 * 16)
             if pulse >= 1:
-                col2 = QColor(Palette.ACCENT_LAVENDER if pulse == 2 else Palette.ACCENT_PRIMARY)
-                painter.setPen(QPen(col2, 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                col2 = QColor(
+                    Palette.ACCENT_LAVENDER if pulse == 2 else Palette.ACCENT_PRIMARY
+                )
+                painter.setPen(
+                    QPen(col2, 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+                )
                 painter.drawArc(QRectF(4, 11, 14, 30), 105 * 16, 150 * 16)
                 painter.drawArc(QRectF(46, 11, 14, 30), 285 * 16, 150 * 16)
         elif state == "transcribing":
             deg = (frame * 40) % 360
             rad = math.radians(deg)
             cx, cy, r = 32.0, 32.0, 24.0
-            for offset, col in ((0.0, Palette.ACCENT_COBALT), (math.pi, Palette.ACCENT_LAVENDER)):
+            for offset, col in (
+                (0.0, Palette.ACCENT_COBALT),
+                (math.pi, Palette.ACCENT_LAVENDER),
+            ):
                 x = cx + r * math.cos(rad + offset)
                 y = cy + r * math.sin(rad + offset)
                 painter.setPen(QPen(QColor("#FFFFFF"), 1.4))
@@ -153,7 +172,14 @@ class TrayService(QObject):
         elif state == "loading":
             start_ang = (frame * 45) % 360
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(Palette.STATE_LOADING), 4.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setPen(
+                QPen(
+                    QColor(Palette.STATE_LOADING),
+                    4.0,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                )
+            )
             painter.drawArc(QRectF(5, 5, 54, 54), -start_ang * 16, -110 * 16)
 
         # Status badge at bottom-right
@@ -162,7 +188,9 @@ class TrayService(QObject):
         br = 10.5 + (1.4 if (state == "listening" and frame % 2 == 0) else 0.0)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(Palette.BG_BASE))
-        painter.drawEllipse(QRectF(bx - br - 2.4, by - br - 2.4, (br + 2.4) * 2, (br + 2.4) * 2))
+        painter.drawEllipse(
+            QRectF(bx - br - 2.4, by - br - 2.4, (br + 2.4) * 2, (br + 2.4) * 2)
+        )
 
         painter.setPen(QPen(QColor("#FFFFFF"), 1.4))
         painter.setBrush(badge_col)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from typing import Callable
 
@@ -16,6 +17,7 @@ def _get_sounddevice():
     global _sd
     if _sd is None:
         import sounddevice as sd
+
         _sd = sd
     return _sd
 
@@ -31,15 +33,26 @@ class AudioCaptureService:
         self._stream = None
         self._latest_rms: float = 0.0
         self._chunk_callback: Callable[[np.ndarray], None] | None = None
+        self._input_device_index: int | None = None
 
     @staticmethod
     def prewarm() -> None:
         """Import and initialize PortAudio/sounddevice off the UI thread."""
-        threading.Thread(target=_get_sounddevice, name="RorishperAudioPrewarm", daemon=True).start()
+        threading.Thread(
+            target=_get_sounddevice, name="RorishperAudioPrewarm", daemon=True
+        ).start()
 
     def set_chunk_callback(self, callback: Callable[[np.ndarray], None] | None) -> None:
         with self._lock:
             self._chunk_callback = callback
+
+    def set_input_device(self, device_index: int | None) -> None:
+        with self._lock:
+            self._input_device_index = device_index
+
+    def get_input_device(self) -> int | None:
+        with self._lock:
+            return self._input_device_index
 
     @property
     def is_recording(self) -> bool:
@@ -60,12 +73,25 @@ class AudioCaptureService:
 
         try:
             sd = _get_sounddevice()
-            stream = sd.InputStream(
-                samplerate=self.sample_rate,
-                channels=1,
-                dtype="float32",
-                callback=self._audio_callback,
-            )
+            with self._lock:
+                dev_idx = self._input_device_index
+            stream_kwargs = {
+                "samplerate": self.sample_rate,
+                "channels": 1,
+                "dtype": "float32",
+                "callback": self._audio_callback,
+            }
+            if dev_idx is not None:
+                stream_kwargs["device"] = dev_idx
+            try:
+                stream = sd.InputStream(**stream_kwargs)
+            except Exception:
+                if "device" in stream_kwargs:
+                    # Fallback cleanly to system default input if saved device was unplugged
+                    del stream_kwargs["device"]
+                    stream = sd.InputStream(**stream_kwargs)
+                else:
+                    raise
             stream.start()
             with self._lock:
                 if not self._recording:
@@ -73,8 +99,10 @@ class AudioCaptureService:
                     try:
                         stream.stop()
                         stream.close()
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logging.getLogger(__name__).debug(
+                            "Audio stream close on cancel: %s", exc
+                        )
                     return False, None
                 self._stream = stream
             return True, None
@@ -99,8 +127,8 @@ class AudioCaptureService:
             try:
                 stream.stop()
                 stream.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Audio stream stop/close: %s", exc)
 
         if not parts:
             return np.array([], dtype=np.float32)
@@ -118,8 +146,8 @@ class AudioCaptureService:
         if cb is not None:
             try:
                 cb(chunk.reshape(-1))
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Audio chunk callback error: %s", exc)
         block_rms = float(np.sqrt(np.mean(np.square(indata, dtype=np.float32))))
         self._latest_rms = max(min(1.0, block_rms * 18.0), self._latest_rms * 0.78)
 
@@ -132,7 +160,9 @@ class AudioCaptureService:
             result = []
             for idx, dev in enumerate(devices):
                 if dev.get("max_input_channels", 0) > 0:
-                    result.append({"index": idx, "name": dev.get("name", f"Device {idx}")})
+                    result.append(
+                        {"index": idx, "name": dev.get("name", f"Device {idx}")}
+                    )
             return result
         except Exception:
             return []

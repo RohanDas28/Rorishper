@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections import deque
 import threading
 import time
+from collections import deque
 
 import numpy as np
 from PySide6.QtCore import QObject, Signal
@@ -51,7 +51,11 @@ def reconcile_transcript_windows(
             break
 
     if best_overlap > 0:
-        confirmed_tail = prev_tail_words if best_overlap >= len(prev_tail_words) else prev_tail_words[:best_overlap]
+        confirmed_tail = (
+            prev_tail_words
+            if best_overlap >= len(prev_tail_words)
+            else prev_tail_words[:best_overlap]
+        )
         remainder = new_words[best_overlap:]
         if len(remainder) > 2:
             updated = committed_words + confirmed_tail + remainder[:-2]
@@ -129,7 +133,9 @@ class LivePreviewService(QObject):
             self._active = True
             self._stop_event.clear()
 
-        self._thread = threading.Thread(target=self._loop, name="RorishperLivePreview", daemon=True)
+        self._thread = threading.Thread(
+            target=self._loop, name="RorishperLivePreview", daemon=True
+        )
         self._thread.start()
 
     def stop(self) -> None:
@@ -154,7 +160,9 @@ class LivePreviewService(QObject):
                 self._ring_samples -= len(dropped)
 
             # Accumulate for 512-sample Silero VAD frames
-            self._vad_buf = np.concatenate((self._vad_buf, chunk)) if len(self._vad_buf) else chunk
+            self._vad_buf = (
+                np.concatenate((self._vad_buf, chunk)) if len(self._vad_buf) else chunk
+            )
             if len(self._vad_buf) >= 512:
                 vad_ready = self._vad_buf
                 self._vad_buf = np.array([], dtype=np.float32)

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 if getattr(sys, "frozen", False):
     APP_DIR = Path(sys.executable).resolve().parent
@@ -14,7 +14,9 @@ else:
     BUNDLE_DIR = APP_DIR
 
 if os.name == "nt":
-    _local_app_data = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    _local_app_data = Path(
+        os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")
+    )
     APP_DATA_DIR = _local_app_data / "Rorishper"
 else:
     APP_DATA_DIR = Path.home() / ".local" / "share" / "rorishper"
@@ -26,11 +28,23 @@ DOWNLOADS_CACHE_DIR = APP_DATA_DIR / "downloads"
 CONFIG_PATH = APP_DIR / "settings.json"
 CONFIG_V1_BACKUP_PATH = APP_DIR / "settings.v1.backup.json"
 CONFIG_V2_BACKUP_PATH = APP_DIR / "settings.v2.backup.json"
+CONFIG_V3_BACKUP_PATH = APP_DIR / "settings.v3.backup.json"
 DICTIONARY_PATH = APP_DIR / "dictionary.json"
-VERSION_FILE = APP_DIR / "version.json" if (APP_DIR / "version.json").exists() else BUNDLE_DIR / "version.json"
+HISTORY_PATH = APP_DATA_DIR / "history.json"
+VERSION_FILE = (
+    APP_DIR / "version.json"
+    if (APP_DIR / "version.json").exists()
+    else BUNDLE_DIR / "version.json"
+)
 REQUIREMENTS_FILE = APP_DIR / "requirements.txt"
-ICONS_DIR = BUNDLE_DIR / "icons" if (BUNDLE_DIR / "icons").is_dir() else APP_DIR / "icons"
-RESOURCES_DIR = BUNDLE_DIR / "resources" if (BUNDLE_DIR / "resources").is_dir() else APP_DIR / "resources"
+ICONS_DIR = (
+    BUNDLE_DIR / "icons" if (BUNDLE_DIR / "icons").is_dir() else APP_DIR / "icons"
+)
+RESOURCES_DIR = (
+    BUNDLE_DIR / "resources"
+    if (BUNDLE_DIR / "resources").is_dir()
+    else APP_DIR / "resources"
+)
 
 APP_NAME = "Rorishper"
 APP_TAGLINE = "Private, local push-to-talk voice typing"
@@ -126,17 +140,85 @@ LLM_MODELS: dict[str, dict] = {
 }
 
 THEME_MODES: tuple[tuple[str, str], ...] = (
-    ("dark", "Dark Mode"),
-    ("light", "Light Mode"),
+    ("dark", "Dark"),
+    ("light", "Light"),
+    ("system", "System"),
 )
 
-CREATIVE_GPU_APPS: frozenset[str] = frozenset({
-    "adobe premiere pro.exe",
-    "adobe media encoder.exe",
-    "afterfx.exe",
-    "resolve.exe",
-    "blender.exe",
-})
+TRIGGER_MODES: tuple[tuple[str, str], ...] = (
+    ("push_to_talk", "Push-to-Talk"),
+    ("toggle_to_talk", "Toggle-to-Talk"),
+)
+
+UI_DENSITIES: tuple[tuple[str, str], ...] = (
+    ("comfortable", "Comfortable"),
+    ("compact", "Compact"),
+)
+
+CORNER_RADIUS_PRESETS: tuple[tuple[str, str], ...] = (
+    ("sharp", "Sharp (6px)"),
+    ("balanced", "Balanced (10px)"),
+    ("soft", "Soft (14px)"),
+)
+
+SIDEBAR_MODES: tuple[tuple[str, str], ...] = (
+    ("expanded", "Expanded"),
+    ("compact", "Compact Rail"),
+    ("hidden", "Hidden"),
+)
+
+HISTORY_RETENTION_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("session", "Session Only (Cleared on Exit)"),
+    ("7d", "Keep 7 Days Locally"),
+    ("30d", "Keep 30 Days Locally"),
+    ("forever", "Keep Forever Locally"),
+)
+
+ACCENT_PRESETS: tuple[tuple[str, str], ...] = (
+    ("Obsidian Indigo", "#7C6CF0"),
+    ("Cobalt Blue", "#4F8EF7"),
+    ("Emerald Mint", "#22C58B"),
+    ("Amber Gold", "#F0A842"),
+    ("Rose Coral", "#EF647A"),
+    ("Slate Mono", "#8B95AE"),
+)
+
+DEFAULT_COMMAND_PALETTE_HOTKEY: list[str] = ["ctrl", "shift", "space"]
+
+DEFAULT_FLOATING_WIDGETS: dict[str, dict] = {
+    "dictation_indicator": {
+        "enabled": True,
+        "visibility_mode": "active_only",  # "active_only" | "always" | "hidden"
+        "style": "Aurora Pill",
+        "position_anchor": "bottom_center",
+        "custom_pos": None,
+        "screen_name": "",
+        "scale": 1.0,
+        "opacity": 0.96,
+        "always_on_top": True,
+        "show_border": True,
+        "background_style": "frosted",  # "frosted" | "solid" | "translucent"
+        "accent_color": "",  # empty = follow app accent
+        "animation_style": "",  # empty = follow app animation style
+        "compact_mode": False,
+        "click_through": True,
+        "elements": {
+            "visualizer": True,
+            "status_text": True,
+            "timer": True,
+        },
+    },
+}
+
+CREATIVE_GPU_APPS: frozenset[str] = frozenset(
+    {
+        "adobe premiere pro.exe",
+        "adobe media encoder.exe",
+        "afterfx.exe",
+        "resolve.exe",
+        "blender.exe",
+    }
+)
 
 DEFAULT_HOTKEY: list[str] = ["alt", "shift"]
 
@@ -171,6 +253,30 @@ DEFAULTS: dict = {
     "cloud_api_url": "https://api.openai.com/v1",
     "cloud_api_key": "",
     "cloud_model": "gpt-4o-mini",
+    # Schema v4 additions
+    "trigger_mode": "push_to_talk",
+    "hold_delay_ms": 150,
+    "input_device_index": None,
+    "auto_punctuation": True,
+    "refinement_enabled": True,
+    "refinement_custom_instructions": "",
+    "refinement_system_prompt_override": "",
+    "refinement_temperature": 0.1,
+    "refinement_max_tokens": 512,
+    "refinement_remove_fillers": True,
+    "refinement_fix_backtracking": True,
+    "refinement_auto_format_lists": True,
+    "history_retention": "session",
+    "accent_color": "#7C6CF0",
+    "ui_density": "comfortable",
+    "corner_radius": "balanced",
+    "font_size_pt": 10.0,
+    "font_family": "auto",
+    "sidebar_mode": "expanded",
+    "reduced_motion": False,
+    "command_palette_hotkey": list(DEFAULT_COMMAND_PALETTE_HOTKEY),
+    "command_palette_global_enabled": False,
+    "floating_widgets": DEFAULT_FLOATING_WIDGETS,
 }
 
-CONFIG_SCHEMA_VERSION = 3
+CONFIG_SCHEMA_VERSION = 4

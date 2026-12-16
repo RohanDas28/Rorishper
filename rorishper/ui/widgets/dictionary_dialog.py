@@ -14,7 +14,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from rorishper.config.dictionary import DICTIONARY_CATEGORIES, DictionaryEntry, DictionaryManager
+from rorishper.config.dictionary import (
+    DICTIONARY_CATEGORIES,
+    DictionaryEntry,
+    DictionaryManager,
+)
 from rorishper.ui.styles.theme import Palette, ui_font
 from rorishper.ui.widgets.animated_controls import AnimatedButton, StyledComboBox
 
@@ -27,7 +31,9 @@ class DictionaryDialog(QDialog):
         self._dict = dictionary
         self.setWindowTitle("Personal Dictionary")
         self.setMinimumSize(520, 420)
-        self.setStyleSheet(f"background-color: {Palette.BG_BASE}; color: {Palette.TEXT_PRIMARY};")
+        self.setStyleSheet(
+            f"background-color: {Palette.BG_BASE}; color: {Palette.TEXT_PRIMARY};"
+        )
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
@@ -35,7 +41,9 @@ class DictionaryDialog(QDialog):
 
         title = QLabel("Personal Dictionary")
         title.setFont(ui_font(13.0, title.font().Weight.DemiBold))
-        sub = QLabel("Terms here bias Faster-Whisper and guide Smart Dictation spelling without bloating prompts.")
+        sub = QLabel(
+            "Terms here bias Faster-Whisper and guide Smart Dictation spelling without bloating prompts."
+        )
         sub.setStyleSheet(f"color: {Palette.TEXT_SECONDARY}; font-size: 11.5px;")
         sub.setWordWrap(True)
         layout.addWidget(title)
@@ -88,7 +96,9 @@ class DictionaryDialog(QDialog):
     def _refresh_list(self) -> None:
         self._list.clear()
         for entry in self._dict.list_entries():
-            alias_txt = f"  ·  aliases: {', '.join(entry.aliases)}" if entry.aliases else ""
+            alias_txt = (
+                f"  ·  aliases: {', '.join(entry.aliases)}" if entry.aliases else ""
+            )
             item = QListWidgetItem(f"{entry.term}  [{entry.category}]{alias_txt}")
             item.setData(Qt.ItemDataRole.UserRole, entry.term)
             self._list.addItem(item)
@@ -99,7 +109,9 @@ class DictionaryDialog(QDialog):
             return
         aliases = [a.strip() for a in self._aliases_edit.text().split(",") if a.strip()]
         cat = str(self._cat_combo.currentData() or "custom")
-        self._dict.upsert_entry(DictionaryEntry(term=term, aliases=aliases, category=cat))
+        self._dict.upsert_entry(
+            DictionaryEntry(term=term, aliases=aliases, category=cat)
+        )
         self._term_edit.clear()
         self._aliases_edit.clear()
         self._refresh_list()

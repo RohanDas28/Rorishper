@@ -46,7 +46,9 @@ class RuntimeStateManager(QObject):
     """Manages runtime state transitions and status messages on the UI thread."""
 
     state_changed = Signal(str)
-    status_changed = Signal(str, str)  # message, tone ("info", "active", "success", "warning", "error", "muted")
+    status_changed = Signal(
+        str, str
+    )  # message, tone ("info", "active", "success", "warning", "error", "muted")
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)

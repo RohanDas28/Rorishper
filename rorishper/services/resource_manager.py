@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
 import os
 import threading
 import time
+from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
@@ -98,7 +99,13 @@ class ResourceManager(QObject):
 
         max_threads = self._settings.max_cpu_threads
         cpu_count = os.cpu_count() or 4
-        capped_threads = max(1, min(max_threads, max(2, cpu_count // 2) if gpu.creative_app_busy else max_threads))
+        capped_threads = max(
+            1,
+            min(
+                max_threads,
+                max(2, cpu_count // 2) if gpu.creative_app_busy else max_threads,
+            ),
+        )
 
         # 1. Battery & Power checks
         battery_constrained = False
@@ -117,7 +124,9 @@ class ResourceManager(QObject):
             elif int(power["battery_pct"]) <= self._settings.battery_threshold_pct:
                 llm_allowed = False
                 battery_constrained = True
-                reason_parts.append(f"Battery <= {self._settings.battery_threshold_pct}%")
+                reason_parts.append(
+                    f"Battery <= {self._settings.battery_threshold_pct}%"
+                )
 
         # 2. GPU / Premiere Pro / Media Encoder contention checks
         resource_constrained = False
@@ -126,7 +135,11 @@ class ResourceManager(QObject):
         budget_mb = self._settings.gpu_vram_budget_mb
         util_limit = self._settings.gpu_util_threshold_pct
 
-        force_cpu_battery = (not power["ac_online"]) and power["has_battery"] and self._settings.cpu_only_on_battery
+        force_cpu_battery = (
+            (not power["ac_online"])
+            and power["has_battery"]
+            and self._settings.cpu_only_on_battery
+        )
 
         if not gpu.available or force_cpu_battery:
             whisper_device = "cpu"
@@ -143,7 +156,10 @@ class ResourceManager(QObject):
             reason_parts.append(f"GPU utilization {gpu.gpu_util_pct}% >= {util_limit}%")
         elif gpu.free_vram_mb < (whisper_est + headroom_mb) or whisper_est > budget_mb:
             # If Whisper is already loaded on CUDA, don't count its own VRAM against itself
-            already_on_cuda = self._transcription.has_model() and self._transcription.get_device_used() == "cuda"
+            already_on_cuda = (
+                self._transcription.has_model()
+                and self._transcription.get_device_used() == "cuda"
+            )
             if already_on_cuda:
                 whisper_device = "cuda"
             else:
@@ -159,7 +175,12 @@ class ResourceManager(QObject):
             backend_name = self._settings.llm_backend
             if backend_name == "cloud":
                 llm_device = "cloud"
-            elif not gpu.available or force_cpu_battery or gpu.creative_app_busy or gpu.gpu_util_pct >= util_limit:
+            elif (
+                not gpu.available
+                or force_cpu_battery
+                or gpu.creative_app_busy
+                or gpu.gpu_util_pct >= util_limit
+            ):
                 llm_device = "cpu"
                 if gpu.creative_app_busy:
                     resource_constrained = True
@@ -170,10 +191,17 @@ class ResourceManager(QObject):
                     llm_device = "cuda"
                 else:
                     # We can still run LLM on CUDA if unloading Whisper frees enough VRAM
-                    whisper_loaded_vram = whisper_est if (
-                        self._transcription.has_model() and self._transcription.get_device_used() == "cuda"
-                    ) else 0
-                    if (gpu.free_vram_mb + whisper_loaded_vram) >= (llm_est + headroom_mb) and llm_est <= budget_mb:
+                    whisper_loaded_vram = (
+                        whisper_est
+                        if (
+                            self._transcription.has_model()
+                            and self._transcription.get_device_used() == "cuda"
+                        )
+                        else 0
+                    )
+                    if (gpu.free_vram_mb + whisper_loaded_vram) >= (
+                        llm_est + headroom_mb
+                    ) and llm_est <= budget_mb:
                         llm_device = "cuda"
                     else:
                         llm_device = "cpu"
@@ -196,7 +224,11 @@ class ResourceManager(QObject):
         """Apply compute constraints to TranscriptionService before loading/transcribing."""
         policy = self.evaluate_policy(wants_llm=wants_llm)
         # Only unload LLM before Whisper if policy is immediate or GPU is constrained
-        if self._settings.llm_unload_policy == "immediate" or policy.resource_constrained or not wants_llm:
+        if (
+            self._settings.llm_unload_policy == "immediate"
+            or policy.resource_constrained
+            or not wants_llm
+        ):
             self.unload_llm()
         else:
             self._sig_stop_idle_timer.emit()
@@ -242,7 +274,11 @@ class ResourceManager(QObject):
             model_meta = LLM_MODELS.get(self._settings.llm_model, {})
             llm_est = int(model_meta.get("est_vram_mb", 3200))
             gpu = self._gpu_monitor.query_status()
-            if gpu.free_vram_mb < (llm_est + 768) and self._transcription.has_model() and self._transcription.get_device_used() == "cuda":
+            if (
+                gpu.free_vram_mb < (llm_est + 768)
+                and self._transcription.has_model()
+                and self._transcription.get_device_used() == "cuda"
+            ):
                 if not self._transcription.is_busy():
                     self._transcription.request_unload()
                     # Wait briefly (up to 1.5s) for worker to release CUDA memory
@@ -264,7 +300,11 @@ class ResourceManager(QObject):
             self._sig_start_idle_timer.emit(60_000)
 
         # Under creative-app contention, don't keep Whisper resident either
-        if policy.resource_constrained and self._transcription.has_model() and not self._transcription.is_busy():
+        if (
+            policy.resource_constrained
+            and self._transcription.has_model()
+            and not self._transcription.is_busy()
+        ):
             self._transcription.request_unload()
 
     def unload_llm(self) -> None:
@@ -274,8 +314,8 @@ class ResourceManager(QObject):
         if backend is not None:
             try:
                 backend.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).debug("LLM backend stop error: %s", exc)
 
     def shutdown(self) -> None:
         self._cancelled.set()

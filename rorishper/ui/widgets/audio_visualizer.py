@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
 import math
 import time
+from functools import lru_cache
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -15,7 +15,9 @@ from rorishper.ui.styles.theme import Palette
 
 
 @lru_cache(maxsize=32)
-def _cached_wave_grid(width_px: int, style: str, num_pts: int = 120) -> tuple[np.ndarray, np.ndarray]:
+def _cached_wave_grid(
+    width_px: int, style: str, num_pts: int = 120
+) -> tuple[np.ndarray, np.ndarray]:
     """Precompute normalized X offsets and Hann-like boundary envelope for a given width."""
     w = max(40, int(width_px))
     pts = max(32, min(w // 2, num_pts))
@@ -26,10 +28,10 @@ def _cached_wave_grid(width_px: int, style: str, num_pts: int = 120) -> tuple[np
 
 
 @lru_cache(maxsize=16)
-def _cached_bar_colors(num_bars: int) -> tuple[QColor, ...]:
-    c_start = QColor(Palette.ACCENT_COBALT)
-    c_mid = QColor(Palette.ACCENT_PRIMARY)
-    c_end = QColor(Palette.ACCENT_LAVENDER)
+def _cached_bar_colors(num_bars: int, c0: str, c1: str, c2: str) -> tuple[QColor, ...]:
+    c_start = QColor(c0)
+    c_mid = QColor(c1)
+    c_end = QColor(c2)
     colors: list[QColor] = []
     for i in range(num_bars):
         t = i / max(1, num_bars - 1)
@@ -81,7 +83,12 @@ def paint_visualizer(
         bar_w = max(3.6, min(6.5, vw / (num_bars * 2.15)))
         gap = (vw - num_bars * bar_w) / max(1, num_bars - 1)
         max_h = max_amp * 1.72
-        colors = _cached_bar_colors(num_bars)
+        colors = _cached_bar_colors(
+            num_bars,
+            Palette.ACCENT_COBALT,
+            Palette.ACCENT_PRIMARY,
+            Palette.ACCENT_LAVENDER,
+        )
 
         for i in range(num_bars):
             bx = vx + i * (bar_w + gap)
@@ -151,7 +158,9 @@ def paint_visualizer(
             energy = 0.28 + 0.05 * math.sin(phase * 1.9)
 
         y_top = cy + np.sin(xs * 0.044 + phase * 4.0) * max_amp * energy * env
-        y_bot = cy + np.sin(xs * 0.044 + phase * 4.0 + 1.25) * max_amp * energy * env * 0.70
+        y_bot = (
+            cy + np.sin(xs * 0.044 + phase * 4.0 + 1.25) * max_amp * energy * env * 0.70
+        )
 
         top_path = QPainterPath()
         poly_path = QPainterPath()
@@ -204,14 +213,26 @@ def paint_visualizer(
             stroke_grad.setColorAt(1.0, QColor(Palette.ACCENT_LAVENDER))
 
         # Subtle soft halo behind main ribbon crest
-        halo_pen = QPen(stroke_grad, 4.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        halo_pen = QPen(
+            stroke_grad,
+            4.4,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
         painter.setOpacity(0.24 if not is_sleeping else 0.10)
         painter.setPen(halo_pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(top_path)
 
         painter.setOpacity(1.0)
-        core_pen = QPen(stroke_grad, 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        core_pen = QPen(
+            stroke_grad,
+            2.1,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
         painter.setPen(core_pen)
         painter.drawPath(top_path)
 
@@ -257,10 +278,20 @@ def paint_visualizer(
         for idx in range(1, len(xs)):
             acc_path.lineTo(vx + float(xs[idx]), float(y_acc[idx]))
 
-        acc_color = QColor(Palette.STATE_SLEEPING if is_sleeping else Palette.ACCENT_LAVENDER)
+        acc_color = QColor(
+            Palette.STATE_SLEEPING if is_sleeping else Palette.ACCENT_LAVENDER
+        )
         acc_color.setAlpha(155 if not is_sleeping else 85)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(acc_color, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setPen(
+            QPen(
+                acc_color,
+                1.5,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
         painter.drawPath(acc_path)
 
         # Primary waveform curve
@@ -290,11 +321,27 @@ def paint_visualizer(
             stroke_grad.setColorAt(1.0, QColor(Palette.ACCENT_LAVENDER))
 
         painter.setOpacity(0.24 if not is_sleeping else 0.10)
-        painter.setPen(QPen(stroke_grad, 4.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setPen(
+            QPen(
+                stroke_grad,
+                4.6,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
         painter.drawPath(main_path)
 
         painter.setOpacity(1.0)
-        painter.setPen(QPen(stroke_grad, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setPen(
+            QPen(
+                stroke_grad,
+                2.2,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
         painter.drawPath(main_path)
 
     painter.restore()
@@ -360,7 +407,15 @@ class AudioVisualizerWidget(QWidget):
                 self._timer.stop()
             return
 
-        interval = 16 if self._should_run_high_fps() else 45
+        interval = (
+            33
+            if (Palette.REDUCED_MOTION and self._should_run_high_fps())
+            else (
+                120
+                if Palette.REDUCED_MOTION
+                else (16 if self._should_run_high_fps() else 45)
+            )
+        )
         if not self._timer.isActive() or self._timer.interval() != interval:
             self._timer.start(interval)
 

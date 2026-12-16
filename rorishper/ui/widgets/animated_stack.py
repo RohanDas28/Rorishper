@@ -6,6 +6,8 @@ from PySide6.QtCore import QEasingCurve, QPoint, QRect, Qt, QVariantAnimation
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
+from rorishper.ui.styles.theme import Palette
+
 
 class _TransitionCurtain(QWidget):
     """Lightweight temporary overlay painting outgoing/incoming snapshots during transitions."""
@@ -90,7 +92,13 @@ class AnimatedStackedWidget(QWidget):
         if index == cur_idx:
             return
 
-        if not animate or not self.isVisible() or self.width() <= 0 or self.height() <= 0:
+        if (
+            not animate
+            or Palette.REDUCED_MOTION
+            or not self.isVisible()
+            or self.width() <= 0
+            or self.height() <= 0
+        ):
             self._anim.stop()
             self._curtain.finish()
             self._layout.setCurrentIndex(index)

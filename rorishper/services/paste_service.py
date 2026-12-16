@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
 from typing import Callable
 
-from PySide6.QtCore import QObject, Signal
 import pyperclip
+from PySide6.QtCore import QObject, Signal
 
 from rorishper.platform.win32 import (
     get_clipboard_sequence_number,
@@ -85,8 +86,12 @@ class PasteService(QObject):
                         break
                     time.sleep(0.02)
 
-                if self._is_recording() or any(is_key_down(k) for k in ("alt", "shift", "win")):
-                    self.paste_status.emit("Copied to clipboard (paste with Ctrl+V)", "warning")
+                if self._is_recording() or any(
+                    is_key_down(k) for k in ("alt", "shift", "win")
+                ):
+                    self.paste_status.emit(
+                        "Copied to clipboard (paste with Ctrl+V)", "warning"
+                    )
                     return
 
                 pasted = False
@@ -110,9 +115,16 @@ class PasteService(QObject):
                 if prev_text is not None:
                     time.sleep(0.30)
                     try:
-                        if os.name != "nt" or get_clipboard_sequence_number() == seq_after_copy:
+                        if (
+                            os.name != "nt"
+                            or get_clipboard_sequence_number() == seq_after_copy
+                        ):
                             pyperclip.copy(prev_text)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logging.getLogger(__name__).debug(
+                            "Clipboard restore skipped: %s", exc
+                        )
 
-        threading.Thread(target=_worker, name="RorishperPasteWorker", daemon=True).start()
+        threading.Thread(
+            target=_worker, name="RorishperPasteWorker", daemon=True
+        ).start()

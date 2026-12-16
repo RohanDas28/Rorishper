@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import threading
 import urllib.request
 import zipfile
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from rorishper.constants import APP_DIR, APP_DATA_DIR
+from rorishper.constants import APP_DATA_DIR, APP_DIR
 from rorishper.version import load_version_info
 
 GITHUB_OWNER = "RohanDas28"
@@ -23,18 +24,22 @@ GITHUB_REPO = "Rorishper"
 GITHUB_BRANCH = "main"
 
 VERSION_RAW_URL = f"https://raw.githubusercontent.com/{GITHUB_OWNER}/{GITHUB_REPO}/{GITHUB_BRANCH}/version.json"
-COMMIT_API_URL = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/commits/{GITHUB_BRANCH}"
+COMMIT_API_URL = (
+    f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/commits/{GITHUB_BRANCH}"
+)
 ARCHIVE_ZIP_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/archive/refs/heads/{GITHUB_BRANCH}.zip"
 
 UPDATE_STAGING_DIR = APP_DATA_DIR / "update_staging"
 
-_PROTECTED_FILES = frozenset({
-    "settings.json",
-    "settings.v1.backup.json",
-    "settings.v2.backup.json",
-    "settings.corrupt.backup.json",
-    "dictionary.json",
-})
+_PROTECTED_FILES = frozenset(
+    {
+        "settings.json",
+        "settings.v1.backup.json",
+        "settings.v2.backup.json",
+        "settings.corrupt.backup.json",
+        "dictionary.json",
+    }
+)
 _PROTECTED_DIRS = frozenset({".venv", "venv", ".git", "__pycache__"})
 
 
@@ -74,7 +79,9 @@ def _fetch_json(url: str, timeout: float = 8.0) -> dict:
 
 def _download_file(url: str, dest: Path, timeout: float = 45.0) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "Rorishper-AutoUpdater/1.0"})
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "Rorishper-AutoUpdater/1.0"}
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest, "wb") as fh:
         while True:
             chunk = resp.read(256 * 1024)
@@ -123,7 +130,9 @@ def _extract_archive_safely(zip_path: Path, extract_dir: Path) -> Path:
         root_resolved = extract_dir.resolve()
         for member in zf.infolist():
             target = (extract_dir / member.filename).resolve()
-            if target != root_resolved and not str(target).startswith(str(root_resolved) + os.sep):
+            if target != root_resolved and not str(target).startswith(
+                str(root_resolved) + os.sep
+            ):
                 raise ValueError(f"Unsafe path in update archive: {member.filename}")
         zf.extractall(extract_dir)
 
@@ -184,9 +193,13 @@ def check_and_stage_update(
             ver_payload = json.loads(staged_ver_file.read_text(encoding="utf-8"))
             if isinstance(ver_payload, dict):
                 ver_payload["commit"] = remote_commit[:7]
-                staged_ver_file.write_text(json.dumps(ver_payload, indent=2) + "\n", encoding="utf-8")
-        except Exception:
-            pass
+                staged_ver_file.write_text(
+                    json.dumps(ver_payload, indent=2) + "\n", encoding="utf-8"
+                )
+        except (OSError, json.JSONDecodeError) as exc:
+            logging.getLogger(__name__).debug(
+                "Failed to stamp staged version.json: %s", exc
+            )
 
     # If requirements.txt changed, install dependencies into the active Python env silently
     if install_deps:
@@ -299,10 +312,14 @@ class AutoUpdaterService(QObject):
                 staged = check_and_stage_update()
                 if staged:
                     self.update_ready.emit(staged)
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).debug(
+                    "Background update check failed: %s", exc
+                )
             finally:
                 with self._lock:
                     self._checking = False
 
-        threading.Thread(target=_worker, name="RorishperAutoUpdater", daemon=True).start()
+        threading.Thread(
+            target=_worker, name="RorishperAutoUpdater", daemon=True
+        ).start()
