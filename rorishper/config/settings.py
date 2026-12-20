@@ -23,12 +23,14 @@ from rorishper.constants import (
     DEFAULT_FLOATING_WIDGETS,
     DEFAULT_HOTKEY,
     DEFAULTS,
+    GLASS_STYLES,
     HISTORY_RETENTION_OPTIONS,
     LANGUAGE_OPTIONS,
     LLM_BACKENDS,
     LLM_MODELS,
     LLM_UNLOAD_POLICIES,
     OPERATING_MODES,
+    OVERLAY_BG_STYLES,
     OVERLAY_POSITIONS,
     OVERLAY_STYLES,
     SIDEBAR_MODES,
@@ -354,6 +356,14 @@ def _normalize_overlay_style(raw_style: Any) -> str:
             return "Spectrum Dock"
         if "orb" in low or "halo" in low:
             return "Halo Orb"
+        if "prism" in low or "liquid" in low:
+            return "Liquid Prism"
+        if "notch" in low or "island" in low:
+            return "Crystal Notch"
+        if "ring" in low or "pulse" in low:
+            return "Pulse Ring"
+        if "glass bar" in low or "cinema" in low or "bar" in low:
+            return "Glass Bar"
     return "Aurora Pill"
 
 
@@ -461,7 +471,7 @@ def _normalize_floating_widgets(
                 .strip()
                 .lower()
             )
-            if bg in ("frosted", "solid", "translucent"):
+            if bg in _VALID_OVERLAY_BGS:
                 dst["background_style"] = bg
             accent_raw = str(src.get("accent_color", "") or "").strip()
             dst["accent_color"] = (
@@ -503,6 +513,8 @@ _VALID_DENSITIES = {code for code, _ in UI_DENSITIES}
 _VALID_RADII = {code for code, _ in CORNER_RADIUS_PRESETS}
 _VALID_SIDEBAR_MODES = {code for code, _ in SIDEBAR_MODES}
 _VALID_RETENTIONS = {code for code, _ in HISTORY_RETENTION_OPTIONS}
+_VALID_GLASS_STYLES = {code for code, _ in GLASS_STYLES}
+_VALID_OVERLAY_BGS = {code for code, _ in OVERLAY_BG_STYLES}
 
 
 def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
@@ -744,6 +756,18 @@ class SettingsManager:
         )
         merged["accent_color"] = _normalize_hex_color(
             merged.get("accent_color"), DEFAULTS["accent_color"]
+        )
+        merged["glass_style"] = _normalize_choice(
+            merged.get("glass_style"), _VALID_GLASS_STYLES, DEFAULTS["glass_style"]
+        )
+        merged["glass_intensity"] = _coerce_int(
+            merged.get("glass_intensity"), DEFAULTS["glass_intensity"], 20, 100
+        )
+        merged["ambient_aurora"] = _coerce_bool(
+            merged.get("ambient_aurora"), DEFAULTS["ambient_aurora"]
+        )
+        merged["specular_highlights"] = _coerce_bool(
+            merged.get("specular_highlights"), DEFAULTS["specular_highlights"]
         )
         merged["ui_density"] = _normalize_choice(
             merged.get("ui_density"), _VALID_DENSITIES, DEFAULTS["ui_density"]
@@ -1143,6 +1167,24 @@ class SettingsManager:
         return str(self._data.get("accent_color", DEFAULTS["accent_color"]))
 
     @property
+    def glass_style(self) -> str:
+        return str(self._data.get("glass_style", DEFAULTS["glass_style"]))
+
+    @property
+    def glass_intensity(self) -> int:
+        return int(self._data.get("glass_intensity", DEFAULTS["glass_intensity"]))
+
+    @property
+    def ambient_aurora(self) -> bool:
+        return bool(self._data.get("ambient_aurora", DEFAULTS["ambient_aurora"]))
+
+    @property
+    def specular_highlights(self) -> bool:
+        return bool(
+            self._data.get("specular_highlights", DEFAULTS["specular_highlights"])
+        )
+
+    @property
     def ui_density(self) -> str:
         return str(self._data.get("ui_density", DEFAULTS["ui_density"]))
 
@@ -1212,6 +1254,14 @@ class SettingsManager:
             return "spectrum_dock"
         if "orb" in val or "halo" in val:
             return "halo_orb"
+        if "prism" in val or "liquid" in val:
+            return "liquid_prism"
+        if "notch" in val or "island" in val:
+            return "crystal_notch"
+        if "ring" in val or "pulse" in val:
+            return "pulse_ring"
+        if "glass bar" in val or "cinema" in val:
+            return "glass_bar"
         return "aurora_pill"
 
     @staticmethod

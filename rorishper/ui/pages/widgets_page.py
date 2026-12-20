@@ -11,7 +11,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from rorishper.constants import ANIMATION_STYLES, OVERLAY_POSITIONS, OVERLAY_STYLES
+from rorishper.constants import (
+    ANIMATION_STYLES,
+    OVERLAY_BG_STYLES,
+    OVERLAY_POSITIONS,
+    OVERLAY_STYLES,
+)
 from rorishper.ui.styles.theme import Palette
 from rorishper.ui.widgets.animated_controls import (
     AnimatedButton,
@@ -216,19 +221,15 @@ class WidgetsPage(QWidget):
         )
 
         self._bg_combo = StyledComboBox()
-        self._bg_combo.setMinimumWidth(160)
-        for code, label in (
-            ("frosted", "Frosted Glass"),
-            ("solid", "Solid Surface"),
-            ("translucent", "Translucent"),
-        ):
+        self._bg_combo.setMinimumWidth(175)
+        for code, label in OVERLAY_BG_STYLES:
             self._bg_combo.addItem(label, userData=code)
         self._bg_combo.currentIndexChanged.connect(
             lambda: self._emit({"background_style": str(self._bg_combo.currentData())})
         )
         sec.add_row(
             "Background Surface",
-            "Choose frosted, solid, or translucent backdrop.",
+            "Choose liquid crystal, frosted acrylic, glass, translucent, or solid backdrop.",
             self._bg_combo,
             add_divider=True,
         )
@@ -323,7 +324,7 @@ class WidgetsPage(QWidget):
             self._aot_switch.sync_checked(bool(cfg.get("always_on_top", True)))
             self._ct_switch.sync_checked(bool(cfg.get("click_through", True)))
             self._sync_combo(
-                self._bg_combo, str(cfg.get("background_style", "frosted"))
+                self._bg_combo, str(cfg.get("background_style", "liquid"))
             )
             self._border_switch.sync_checked(bool(cfg.get("show_border", True)))
             self._compact_switch.sync_checked(bool(cfg.get("compact_mode", False)))

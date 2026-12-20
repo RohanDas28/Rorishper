@@ -11,7 +11,7 @@ from PySide6.QtCore import (
     QVariantAnimation,
     Signal,
 )
-from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 from rorishper.app.state_manager import STATE_LABELS
 from rorishper.constants import OPERATING_MODES
 from rorishper.services.history_store import HistoryRecord
-from rorishper.ui.styles.theme import Palette, svg_icon, ui_font
+from rorishper.ui.styles.theme import Palette, display_font, svg_icon, ui_font
 from rorishper.ui.widgets.animated_controls import (
     AnimatedButton,
     AnimatedToggleSwitch,
@@ -109,74 +109,84 @@ class _AmbientStageFrame(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
-        rad = float(Palette.RADIUS_LG + 3)
+        rad = float(Palette.RADIUS_LG + 4)
 
         is_light = Palette.is_light()
+        is_glass = Palette.is_glass()
+        gi = max(0.2, min(1.0, Palette.GLASS_INTENSITY / 100.0))
+
+        # Translucent liquid crystal glass base gradient
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(Palette.BG_SURFACE))
+        if is_glass:
+            surf_grad = QLinearGradient(0.0, 0.0, 0.0, float(self.height()))
+            if is_light:
+                a_top = int(160 + 68 * gi)
+                a_bot = int(126 + 58 * gi)
+                surf_grad.setColorAt(0.0, QColor(255, 255, 255, a_top))
+                surf_grad.setColorAt(1.0, QColor(242, 246, 255, a_bot))
+            else:
+                a_top = int(132 + 58 * gi)
+                a_bot = int(102 + 52 * gi)
+                surf_grad.setColorAt(0.0, QColor(34, 44, 72, a_top))
+                surf_grad.setColorAt(1.0, QColor(14, 18, 32, a_bot))
+            painter.setBrush(surf_grad)
+        else:
+            painter.setBrush(QColor(Palette.BG_SURFACE))
         painter.drawRoundedRect(rect, rad, rad)
 
+        # Ambient state-reactive radial glow
         cx = self.width() / 2.0
-        cy = min(self.height() * 0.40, 105.0)
-        radius = max(self.width(), self.height()) * 0.56
+        cy = min(self.height() * 0.38, 108.0)
+        radius = max(self.width(), self.height()) * 0.60
         grad = QRadialGradient(QPointF(cx, cy), radius)
         glow_col = QColor(self._current_color)
         glow_col.setAlpha(
-            int(round(255 * self._glow_strength * (0.55 if is_light else 0.92)))
+            int(round(255 * self._glow_strength * (0.62 if is_light else 1.05)))
         )
         mid_col = QColor(self._current_color)
         mid_col.setAlpha(
-            int(round(255 * self._glow_strength * (0.14 if is_light else 0.22)))
+            int(round(255 * self._glow_strength * (0.18 if is_light else 0.28)))
         )
         grad.setColorAt(0.0, glow_col)
         grad.setColorAt(0.55, mid_col)
-        bg_c = QColor(Palette.BG_SURFACE)
+        bg_c = QColor(self._current_color)
         bg_c.setAlpha(0)
         grad.setColorAt(1.0, bg_c)
         painter.setBrush(grad)
         painter.drawRoundedRect(rect, rad, rad)
 
-        base_c = QColor(Palette.BORDER_SUBTLE)
-        border_col = QColor(
-            max(
-                0,
-                min(
-                    255,
-                    round(
-                        base_c.red()
-                        + (self._current_color.red() - base_c.red())
-                        * self._glow_strength
-                        * 1.4
-                    ),
-                ),
-            ),
-            max(
-                0,
-                min(
-                    255,
-                    round(
-                        base_c.green()
-                        + (self._current_color.green() - base_c.green())
-                        * self._glow_strength
-                        * 1.4
-                    ),
-                ),
-            ),
-            max(
-                0,
-                min(
-                    255,
-                    round(
-                        base_c.blue()
-                        + (self._current_color.blue() - base_c.blue())
-                        * self._glow_strength
-                        * 1.4
-                    ),
-                ),
-            ),
-        )
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(border_col, 1.0))
+        # Liquid glass specular top-edge sheen
+        if is_glass and Palette.SPECULAR_HIGHLIGHTS:
+            sheen = QLinearGradient(0.0, rect.top(), 0.0, rect.top() + 52.0)
+            sheen.setColorAt(
+                0.0,
+                QColor(255, 255, 255, int(110 if is_light else 30)),
+            )
+            sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+            painter.setBrush(sheen)
+            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -self.height() * 0.62), rad - 1, rad - 1)
+
+        # Crisp crystalline rim border
+        if is_glass and Palette.SPECULAR_HIGHLIGHTS:
+            rim = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.bottom())
+            top_rim = QColor(255, 255, 255, 215 if is_light else 78)
+            mid_rim = QColor(self._current_color)
+            mid_rim.setAlpha(int(round(120 + 95 * self._glow_strength)))
+            bot_rim = QColor(148, 163, 194, 100) if is_light else QColor(255, 255, 255, 24)
+            rim.setColorAt(0.0, top_rim)
+            rim.setColorAt(0.45, mid_rim)
+            rim.setColorAt(1.0, bot_rim)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(rim, 1.15))
+        else:
+            base_c = QColor(Palette.BORDER_SUBTLE)
+            border_col = QColor(
+                max(0, min(255, round(base_c.red() + (self._current_color.red() - base_c.red()) * self._glow_strength * 1.4))),
+                max(0, min(255, round(base_c.green() + (self._current_color.green() - base_c.green()) * self._glow_strength * 1.4))),
+                max(0, min(255, round(base_c.blue() + (self._current_color.blue() - base_c.blue()) * self._glow_strength * 1.4))),
+            )
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(border_col, 1.0))
         painter.drawRoundedRect(rect, rad, rad)
         painter.end()
 
@@ -327,7 +337,7 @@ class OverviewPage(QWidget):
 
         self._headline = QLabel("Preparing Whisper engine…")
         self._headline.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._headline.setFont(ui_font(14.0, self._headline.font().Weight.DemiBold))
+        self._headline.setFont(display_font(16.0, self._headline.font().Weight.DemiBold))
         stage_layout.addWidget(self._headline)
 
         self._subheadline = QLabel(
@@ -370,7 +380,49 @@ class OverviewPage(QWidget):
 
         layout.addWidget(self._stage)
 
-        # 4. Active Pipeline & Today's Stats Strip
+        # 4. Beginner-Friendly Compact Summary Strip + Collapsible Technical Details
+        summary_bar = QFrame()
+        summary_bar.setObjectName("InfoRowSurface")
+        sum_lay = QHBoxLayout(summary_bar)
+        sum_lay.setContentsMargins(14, 8, 10, 8)
+        sum_lay.setSpacing(12)
+
+        self._summary_words_lbl = QLabel("0 words today")
+        self._summary_words_lbl.setStyleSheet(
+            f"color: {Palette.TEXT_PRIMARY}; font-size: 12px; font-weight: 600; background: transparent; border: none;"
+        )
+        self._summary_sep_lbl = QLabel("·")
+        self._summary_sep_lbl.setStyleSheet(
+            f"color: {Palette.TEXT_MUTED}; font-size: 12px; background: transparent; border: none;"
+        )
+        self._summary_hint_lbl = QLabel("Ready to dictate privately on your device")
+        self._summary_hint_lbl.setStyleSheet(
+            f"color: {Palette.TEXT_SECONDARY}; font-size: 11.5px; background: transparent; border: none;"
+        )
+
+        self._details_toggle_btn = AnimatedButton(
+            "Details", variant="ghost", icon_name="chevron_right"
+        )
+        self._details_toggle_btn.setFixedHeight(26)
+        self._details_toggle_btn.setCheckable(True)
+        self._details_toggle_btn.setToolTip(
+            "Show or hide engine, AI refinement, word totals, and hardware details"
+        )
+        self._details_toggle_btn.toggled.connect(self._toggle_details_drawer)
+
+        sum_lay.addWidget(self._summary_words_lbl)
+        sum_lay.addWidget(self._summary_sep_lbl)
+        sum_lay.addWidget(self._summary_hint_lbl)
+        sum_lay.addStretch()
+        sum_lay.addWidget(self._details_toggle_btn)
+        layout.addWidget(summary_bar)
+
+        # Collapsible technical stats + telemetry drawer (hidden by default for beginners)
+        self._details_drawer = QWidget()
+        drawer_lay = QVBoxLayout(self._details_drawer)
+        drawer_lay.setContentsMargins(0, 0, 0, 0)
+        drawer_lay.setSpacing(10)
+
         stats_row = QHBoxLayout()
         stats_row.setSpacing(10)
         self._tile_whisper = MetricTile("Speech Engine", "—", "Initializing")
@@ -384,7 +436,25 @@ class OverviewPage(QWidget):
             self._tile_total_words,
         ):
             stats_row.addWidget(tile, 1)
-        layout.addLayout(stats_row)
+        drawer_lay.addLayout(stats_row)
+
+        telemetry = QFrame()
+        telemetry.setObjectName("TelemetryBar")
+        tel_layout = QHBoxLayout(telemetry)
+        tel_layout.setContentsMargins(2, 6, 2, 0)
+        tel_layout.setSpacing(18)
+
+        self._chip_backend = self._make_telemetry_chip("cpu", "Model: loading…")
+        self._chip_mic = self._make_telemetry_chip("mic", "Mic: System Default")
+        self._chip_vram = self._make_telemetry_chip("shield", "Idle sleep: 5m")
+        tel_layout.addWidget(self._chip_backend)
+        tel_layout.addWidget(self._chip_mic)
+        tel_layout.addWidget(self._chip_vram)
+        tel_layout.addStretch()
+        drawer_lay.addWidget(telemetry)
+
+        self._details_drawer.setVisible(False)
+        layout.addWidget(self._details_drawer)
 
         # 5. Lower Split: Latest Transcript + Recent Activity
         lower_row = QHBoxLayout()
@@ -476,22 +546,6 @@ class OverviewPage(QWidget):
 
         lower_row.addWidget(recent_box, 2)
         layout.addLayout(lower_row, 1)
-
-        # 6. Bottom Telemetry Strip
-        telemetry = QFrame()
-        telemetry.setObjectName("TelemetryBar")
-        tel_layout = QHBoxLayout(telemetry)
-        tel_layout.setContentsMargins(2, 8, 2, 0)
-        tel_layout.setSpacing(18)
-
-        self._chip_backend = self._make_telemetry_chip("cpu", "Model: loading…")
-        self._chip_mic = self._make_telemetry_chip("mic", "Mic: System Default")
-        self._chip_vram = self._make_telemetry_chip("shield", "Idle sleep: 5m")
-        tel_layout.addWidget(self._chip_backend)
-        tel_layout.addWidget(self._chip_mic)
-        tel_layout.addWidget(self._chip_vram)
-        tel_layout.addStretch()
-        layout.addWidget(telemetry)
 
         scroll.setWidget(body)
         outer.addWidget(scroll)
@@ -639,6 +693,13 @@ class OverviewPage(QWidget):
     def set_operating_mode(self, mode: str) -> None:
         self.mode_selector.set_selected(mode)
 
+    def _toggle_details_drawer(self, expanded: bool) -> None:
+        self._details_drawer.setVisible(bool(expanded))
+        self._details_toggle_btn.setText("Hide Details" if expanded else "Details")
+        self._details_toggle_btn.set_variant(
+            "ghost", icon_name="chevron_down" if expanded else "chevron_right"
+        )
+
     def refresh_theme(self, theme_mode: str) -> None:
         is_light = Palette.is_light()
         self._theme_btn.set_variant(
@@ -652,6 +713,21 @@ class OverviewPage(QWidget):
         self._reload_btn.set_variant("secondary", icon_name="reload")
         self._copy_btn.set_variant("secondary", icon_name="copy")
         self._rerefine_btn.set_variant("ghost", icon_name="sparkles")
+        self._details_toggle_btn.set_variant(
+            "ghost",
+            icon_name="chevron_down"
+            if self._details_toggle_btn.isChecked()
+            else "chevron_right",
+        )
+        self._summary_words_lbl.setStyleSheet(
+            f"color: {Palette.TEXT_PRIMARY}; font-size: 12px; font-weight: 600; background: transparent; border: none;"
+        )
+        self._summary_sep_lbl.setStyleSheet(
+            f"color: {Palette.TEXT_MUTED}; font-size: 12px; background: transparent; border: none;"
+        )
+        self._summary_hint_lbl.setStyleSheet(
+            f"color: {Palette.TEXT_SECONDARY}; font-size: 11.5px; background: transparent; border: none;"
+        )
         self._subheadline.setStyleSheet(
             f"color: {Palette.TEXT_SECONDARY}; font-size: 12px;"
         )
@@ -737,6 +813,21 @@ class OverviewPage(QWidget):
         w_today = int(stats.get("words_today", 0))
         d_today = float(stats.get("duration_sec_today", 0.0))
         total_w = int(stats.get("total_words", 0))
+        self._summary_words_lbl.setText(
+            f"{w_today:,} word{'s' if w_today != 1 else ''} today"
+        )
+        if state == "sleeping":
+            self._summary_hint_lbl.setText("Sleeping · wakes instantly on shortcut")
+        elif state == "listening":
+            self._summary_hint_lbl.setText("Listening to your voice…")
+        elif state in ("transcribing", "refining"):
+            self._summary_hint_lbl.setText("Polishing your speech…")
+        elif s_today > 0:
+            self._summary_hint_lbl.setText(
+                f"{s_today} session{'s' if s_today != 1 else ''} · private & local"
+            )
+        else:
+            self._summary_hint_lbl.setText("Ready to dictate privately on your device")
         self._tile_today_words.set_value(
             f"{w_today:,}", hint=f"{s_today} session{'s' if s_today != 1 else ''}"
         )

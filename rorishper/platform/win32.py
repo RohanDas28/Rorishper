@@ -354,9 +354,12 @@ def get_clipboard_sequence_number() -> int:
 
 
 def apply_dark_rounded_window(
-    hwnd: int, border_bgr: int | None = None, dark: bool = True
+    hwnd: int,
+    border_bgr: int | None = None,
+    dark: bool = True,
+    backdrop_mode: str = "liquid",
 ) -> None:
-    """Apply Windows 11 dark/light title bar, rounded corners, and optional subtle border color."""
+    """Apply Windows 11 dark/light title bar, rounded corners, and optional subtle backdrop/border."""
     if os.name != "nt" or not hwnd:
         return
     try:
@@ -368,6 +371,17 @@ def apply_dark_rounded_window(
         corner = ctypes.c_int(2)  # DWMWCP_ROUND
         dwm.DwmSetWindowAttribute(
             wintypes.HWND(hwnd), 33, ctypes.byref(corner), ctypes.sizeof(corner)
+        )
+        # Windows 11 22H2+ DWMWA_SYSTEMBACKDROP_TYPE (38): 1=None, 2=Mica, 3=Acrylic, 4=Tabbed
+        backdrop_map = {
+            "liquid": 3,   # Transient Acrylic-like translucency depth
+            "acrylic": 3,  # Acrylic
+            "crystal": 2,  # Mica
+            "solid": 1,    # None
+        }
+        bval = ctypes.c_int(backdrop_map.get(str(backdrop_mode).lower(), 1))
+        dwm.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), 38, ctypes.byref(bval), ctypes.sizeof(bval)
         )
         if border_bgr is not None:
             col = ctypes.c_uint(border_bgr)

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFontDatabase
 from PySide6.QtWidgets import (
     QColorDialog,
     QDoubleSpinBox,
     QHBoxLayout,
     QLabel,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
 from rorishper.constants import (
     ACCENT_PRESETS,
     ANIMATION_STYLES,
+    GLASS_STYLES,
     SIDEBAR_MODES,
     THEME_MODES,
     UI_DENSITIES,
@@ -55,6 +57,10 @@ class AppearancePage(QWidget):
 
     theme_mode_changed = Signal(str)
     accent_color_changed = Signal(str)
+    glass_style_changed = Signal(str)
+    glass_intensity_changed = Signal(int)
+    ambient_aurora_toggled = Signal(bool)
+    specular_highlights_toggled = Signal(bool)
     ui_density_changed = Signal(str)
     corner_radius_changed = Signal(str)
     font_size_changed = Signal(float)
@@ -104,7 +110,7 @@ class AppearancePage(QWidget):
 
         accent_row = QHBoxLayout()
         accent_row.setContentsMargins(0, 4, 0, 2)
-        accent_row.setSpacing(8)
+        accent_row.setSpacing(6)
         cur_accent = str(settings_dict.get("accent_color", "#7C6CF0")).upper()
         for name, hex_c in ACCENT_PRESETS:
             short = name.split()[0]
@@ -133,6 +139,68 @@ class AppearancePage(QWidget):
         accent_wrap = QWidget()
         accent_wrap.setLayout(accent_row)
         sec_theme.add_widget(accent_wrap)
+
+        # 1b. Liquid Glass & Crystal Display
+        sec_glass = SectionCard(
+            "Liquid Crystal & Acrylic Display",
+            "Tune the translucent glass surface, frost intensity, ambient aurora lighting, and specular rim reflections",
+        )
+        self.glass_style_selector = SegmentedStyleSelector(
+            list(GLASS_STYLES),
+            selected_value=str(settings_dict.get("glass_style", "liquid")),
+        )
+        self.glass_style_selector.selection_changed.connect(
+            self.glass_style_changed.emit
+        )
+        sec_glass.add_row(
+            "Glass Surface Material",
+            "Switch between Liquid Crystal, Frosted Acrylic, Clear Crystal, or classic Matte.",
+            self.glass_style_selector,
+            add_divider=True,
+        )
+
+        frost_wrap = QWidget()
+        fl = QHBoxLayout(frost_wrap)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.setSpacing(10)
+        self.glass_intensity_slider = QSlider(Qt.Orientation.Horizontal)
+        self.glass_intensity_slider.setRange(20, 100)
+        self.glass_intensity_slider.setFixedWidth(160)
+        init_gi = int(settings_dict.get("glass_intensity", 72))
+        self.glass_intensity_slider.setValue(max(20, min(100, init_gi)))
+        self._frost_val_lbl = QLabel(f"{self.glass_intensity_slider.value()}%")
+        self._frost_val_lbl.setMinimumWidth(42)
+        self.glass_intensity_slider.valueChanged.connect(self._on_frost_changed)
+        fl.addWidget(self.glass_intensity_slider)
+        fl.addWidget(self._frost_val_lbl)
+        sec_glass.add_row(
+            "Glass Frost Intensity",
+            "Control surface opacity and crystal sheen depth across every panel.",
+            frost_wrap,
+            add_divider=True,
+        )
+
+        self.ambient_aurora_switch = AnimatedToggleSwitch(
+            checked=bool(settings_dict.get("ambient_aurora", True))
+        )
+        self.ambient_aurora_switch.toggled.connect(self.ambient_aurora_toggled.emit)
+        sec_glass.add_row(
+            "Ambient Aurora Glow",
+            "Soft drifting color orbs shining gently behind translucent glass panels.",
+            self.ambient_aurora_switch,
+            add_divider=True,
+        )
+
+        self.specular_switch = AnimatedToggleSwitch(
+            checked=bool(settings_dict.get("specular_highlights", True))
+        )
+        self.specular_switch.toggled.connect(self.specular_highlights_toggled.emit)
+        sec_glass.add_row(
+            "Specular Rim Highlights",
+            "Crisp liquid-crystal top-edge light reflections on cards and the recording stage.",
+            self.specular_switch,
+            add_divider=True,
+        )
 
         # 2. Layout & Typography
         sec_layout = SectionCard(
@@ -184,12 +252,18 @@ class AppearancePage(QWidget):
                 f
                 for f in (
                     "Inter",
+                    "Inter Tight",
+                    "Poppins",
+                    "Segoe UI Variable Display",
                     "Segoe UI Variable",
                     "Segoe UI",
+                    "Roboto",
+                    "Bahnschrift",
                     "Aptos",
                     "Calibri",
+                    "Cascadia Code",
+                    "JetBrainsMono Nerd Font",
                     "Consolas",
-                    "JetBrains Mono",
                 )
                 if f in avail
             ]
@@ -287,7 +361,13 @@ class AppearancePage(QWidget):
             add_divider=True,
         )
 
-        outer.addWidget(wrap_scroll_page([sec_theme, sec_layout, sec_motion]), 1)
+        outer.addWidget(
+            wrap_scroll_page([sec_theme, sec_glass, sec_layout, sec_motion]), 1
+        )
+
+    def _on_frost_changed(self, val: int) -> None:
+        self._frost_val_lbl.setText(f"{val}%")
+        self.glass_intensity_changed.emit(int(val))
 
     def _select_accent(self, hex_col: str) -> None:
         norm = hex_col.upper()

@@ -1,6 +1,6 @@
 {
-  "version": "2.3.0",
+  "version": "2.4.0",
   "commit": "",
-  "release_date": "2026-12-16",
-  "description": "UI redesign and simplification: remove Performance HUD, Quick Controls dock, and System & Perf page; fix indicator horizontal lines; streamline settings and de-slop codebase"
+  "release_date": "2026-12-20",
+  "description": "Liquid Crystal & Acrylic glass UI redesign, upgraded typography, simplified beginner-friendly Overview page, 4 new floating indicator styles (8 total) with spring/ripple animations, and live Appearance glass controls"
 }

@@ -81,10 +81,18 @@ class ThemeTokens:
     font_family: str
     font_size_pt: float
     reduced_motion: bool
+    glass_style: str = "liquid"  # "liquid" | "acrylic" | "crystal" | "solid"
+    glass_intensity: int = 72
+    ambient_aurora: bool = True
+    specular_highlights: bool = True
 
     @property
     def is_light(self) -> bool:
         return self.mode == "light"
+
+    @property
+    def is_glass(self) -> bool:
+        return self.glass_style != "solid"
 
 
 class Palette:
@@ -92,6 +100,10 @@ class Palette:
 
     THEME_MODE = "dark"
     RAW_THEME_MODE = "dark"
+    GLASS_STYLE = "liquid"
+    GLASS_INTENSITY = 72
+    AMBIENT_AURORA = True
+    SPECULAR_HIGHLIGHTS = True
     REDUCED_MOTION = False
     DENSITY = "comfortable"
     PAD_SCALE = 1.0
@@ -157,6 +169,10 @@ class Palette:
     def is_light(cls) -> bool:
         return cls.THEME_MODE == "light"
 
+    @classmethod
+    def is_glass(cls) -> bool:
+        return cls.GLASS_STYLE != "solid"
+
 
 _DARK_BASE: dict[str, str] = {
     "bg_base": "#0C0E14",
@@ -200,7 +216,7 @@ _LIGHT_BASE: dict[str, str] = {
     "state_error": "#DC4442",
 }
 
-_FONT_STACK = ("Inter", "Segoe UI Variable", "Segoe UI")
+_FONT_STACK = ("Inter", "Segoe UI Variable Display", "Segoe UI Variable", "Poppins", "Segoe UI")
 _RESOLVED_FONT_FAMILY: str | None = None
 _ACTIVE_FONT_OVERRIDE: str = "auto"
 
@@ -244,7 +260,22 @@ def ui_font(
     font.setPointSizeF(max(7.5, round(size_pt * scale, 2)))
     font.setWeight(weight)
     font.setItalic(italic)
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+    return font
+
+
+def display_font(
+    size_pt: float = 16.0,
+    weight: QFont.Weight = QFont.Weight.DemiBold,
+) -> QFont:
+    """Refined display font for page titles, centerpiece headlines, and hero readouts."""
+    font = ui_font(size_pt, weight)
+    if _ACTIVE_FONT_OVERRIDE in ("", "auto"):
+        font.setFamilies(
+            ["Inter", "Segoe UI Variable Display", "Poppins", "Segoe UI"]
+        )
+    font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 98.5)
     return font
 
 
@@ -263,6 +294,10 @@ def build_tokens(
     font_family: str = "auto",
     font_size_pt: float = 10.0,
     reduced_motion: bool = False,
+    glass_style: str = "liquid",
+    glass_intensity: int = 72,
+    ambient_aurora: bool = True,
+    specular_highlights: bool = True,
 ) -> ThemeTokens:
     resolved_mode = resolve_theme_mode(theme_mode)
     base = _LIGHT_BASE if resolved_mode == "light" else _DARK_BASE
@@ -350,6 +385,14 @@ def build_tokens(
         font_family=resolved_font,
         font_size_pt=float(font_size_pt),
         reduced_motion=bool(reduced_motion),
+        glass_style=(
+            str(glass_style).lower()
+            if str(glass_style).lower() in ("liquid", "acrylic", "crystal", "solid")
+            else "liquid"
+        ),
+        glass_intensity=max(20, min(100, int(glass_intensity))),
+        ambient_aurora=bool(ambient_aurora),
+        specular_highlights=bool(specular_highlights),
     )
 
 
@@ -360,6 +403,10 @@ def apply_tokens_to_palette(tokens: ThemeTokens, font_override: str = "auto") ->
 
     Palette.THEME_MODE = tokens.mode
     Palette.RAW_THEME_MODE = tokens.raw_mode
+    Palette.GLASS_STYLE = tokens.glass_style
+    Palette.GLASS_INTENSITY = tokens.glass_intensity
+    Palette.AMBIENT_AURORA = tokens.ambient_aurora
+    Palette.SPECULAR_HIGHLIGHTS = tokens.specular_highlights
     Palette.REDUCED_MOTION = tokens.reduced_motion
     Palette.DENSITY = tokens.density
     Palette.PAD_SCALE = tokens.pad_scale
@@ -457,29 +504,98 @@ def load_stylesheet(theme_mode: str = "dark", tokens: ThemeTokens | None = None)
 
     tok = tokens or build_tokens(theme_mode=theme_mode)
     base_px = max(11, int(round(tok.font_size_pt * 1.25)))
-    title_px = base_px + 7
+    title_px = base_px + 9
     sub_px = base_px
     pad_v = 5 if tok.density == "compact" else 7
     pad_h = 10 if tok.density == "compact" else 13
     scroll_w = 7 if tok.density == "compact" else 8
 
+    is_light = tok.is_light
+    gs = tok.glass_style
+    gi = max(0.2, min(1.0, tok.glass_intensity / 100.0))
+
+    if gs == "solid":
+        sidebar_bg = tok.bg_sidebar
+        surface_bg = tok.bg_surface
+        surface_alt_bg = tok.bg_surface_alt
+        elevated_bg = tok.bg_elevated
+        well_bg = tok.bg_well
+        control_bg = tok.bg_control
+        control_hov_bg = tok.bg_control_hover
+        border_sub = tok.border_subtle
+        border_top = tok.border_subtle
+        border_ctrl = tok.border_control
+        workspace_bg = tok.bg_base
+        stage_bg = tok.bg_surface
+    else:
+        # Translucent Liquid / Acrylic / Crystal glass layers
+        if gs == "crystal":
+            surf_a_d, surf_a_l = int(95 + 70 * gi), int(120 + 80 * gi)
+            side_a_d, side_a_l = int(115 + 65 * gi), int(145 + 75 * gi)
+            spec_a_d, spec_a_l = int(58 + 38 * gi), int(190 + 45 * gi)
+            rim_a_d, rim_a_l = int(38 + 26 * gi), int(130 + 50 * gi)
+        elif gs == "acrylic":
+            surf_a_d, surf_a_l = int(155 + 60 * gi), int(175 + 55 * gi)
+            side_a_d, side_a_l = int(170 + 55 * gi), int(195 + 45 * gi)
+            spec_a_d, spec_a_l = int(32 + 24 * gi), int(155 + 50 * gi)
+            rim_a_d, rim_a_l = int(22 + 18 * gi), int(95 + 40 * gi)
+        else:  # "liquid"
+            surf_a_d, surf_a_l = int(122 + 62 * gi), int(148 + 68 * gi)
+            side_a_d, side_a_l = int(140 + 58 * gi), int(172 + 58 * gi)
+            spec_a_d, spec_a_l = int(48 + 34 * gi), int(195 + 45 * gi)
+            rim_a_d, rim_a_l = int(30 + 22 * gi), int(120 + 45 * gi)
+
+        if not tok.specular_highlights:
+            spec_a_d = rim_a_d
+            spec_a_l = rim_a_l
+
+        if is_light:
+            sidebar_bg = f"rgba(255, 255, 255, {side_a_l})"
+            surface_bg = f"rgba(255, 255, 255, {surf_a_l})"
+            surface_alt_bg = f"rgba(246, 249, 255, {min(248, surf_a_l + 18)})"
+            elevated_bg = f"rgba(255, 255, 255, {min(245, surf_a_l + 10)})"
+            well_bg = f"rgba(232, 238, 250, {max(120, surf_a_l - 22)})"
+            control_bg = f"rgba(255, 255, 255, {min(240, surf_a_l + 8)})"
+            control_hov_bg = "rgba(255, 255, 255, 245)"
+            border_sub = f"rgba(148, 163, 194, {max(55, rim_a_l - 35)})"
+            border_top = f"rgba(255, 255, 255, {spec_a_l})"
+            border_ctrl = f"rgba(148, 163, 194, {min(165, rim_a_l)})"
+            workspace_bg = "transparent"
+            stage_bg = f"rgba(255, 255, 255, {surf_a_l})"
+        else:
+            sidebar_bg = f"rgba(15, 19, 32, {side_a_d})"
+            surface_bg = f"rgba(22, 28, 46, {surf_a_d})"
+            surface_alt_bg = f"rgba(30, 38, 60, {min(235, surf_a_d + 22)})"
+            elevated_bg = f"rgba(26, 33, 54, {min(230, surf_a_d + 16)})"
+            well_bg = f"rgba(10, 14, 24, {max(110, surf_a_d - 10)})"
+            control_bg = f"rgba(255, 255, 255, {int(14 + 14 * gi)})"
+            control_hov_bg = f"rgba(255, 255, 255, {int(24 + 18 * gi)})"
+            border_sub = f"rgba(255, 255, 255, {rim_a_d})"
+            border_top = f"rgba(255, 255, 255, {spec_a_d})"
+            border_ctrl = f"rgba(255, 255, 255, {min(85, rim_a_d + 14)})"
+            workspace_bg = "transparent"
+            stage_bg = f"rgba(20, 26, 44, {surf_a_d})"
+
     replacements = {
-        "{{FONT_FAMILY}}": f'"{tok.font_family}", "Segoe UI Variable", "Segoe UI", sans-serif',
+        "{{FONT_FAMILY}}": f'"{tok.font_family}", "Segoe UI Variable Display", "Segoe UI Variable", "Poppins", "Segoe UI", sans-serif',
         "{{FONT_SIZE_BASE}}": f"{base_px}px",
         "{{FONT_SIZE_TITLE}}": f"{title_px}px",
         "{{FONT_SIZE_SUB}}": f"{sub_px}px",
         "{{FONT_SIZE_MICRO}}": f"{max(9, base_px - 2)}px",
         "{{BG_BASE}}": tok.bg_base,
-        "{{BG_SIDEBAR}}": tok.bg_sidebar,
-        "{{BG_SURFACE}}": tok.bg_surface,
-        "{{BG_SURFACE_ALT}}": tok.bg_surface_alt,
-        "{{BG_ELEVATED}}": tok.bg_elevated,
-        "{{BG_WELL}}": tok.bg_well,
-        "{{BG_CONTROL}}": tok.bg_control,
-        "{{BG_CONTROL_HOVER}}": tok.bg_control_hover,
+        "{{BG_WORKSPACE}}": workspace_bg,
+        "{{BG_SIDEBAR}}": sidebar_bg,
+        "{{BG_SURFACE}}": surface_bg,
+        "{{BG_SURFACE_ALT}}": surface_alt_bg,
+        "{{BG_STAGE}}": stage_bg,
+        "{{BG_ELEVATED}}": elevated_bg,
+        "{{BG_WELL}}": well_bg,
+        "{{BG_CONTROL}}": control_bg,
+        "{{BG_CONTROL_HOVER}}": control_hov_bg,
         "{{BG_CONTROL_PRESSED}}": tok.bg_control_pressed,
-        "{{BORDER_SUBTLE}}": tok.border_subtle,
-        "{{BORDER_CONTROL}}": tok.border_control,
+        "{{BORDER_SUBTLE}}": border_sub,
+        "{{BORDER_TOP}}": border_top,
+        "{{BORDER_CONTROL}}": border_ctrl,
         "{{BORDER_FOCUS}}": tok.border_focus,
         "{{TEXT_PRIMARY}}": tok.text_primary,
         "{{TEXT_SECONDARY}}": tok.text_secondary,
@@ -489,17 +605,18 @@ def load_stylesheet(theme_mode: str = "dark", tokens: ThemeTokens | None = None)
         "{{ACCENT_PRESSED}}": tok.accent_pressed,
         "{{ACCENT_COBALT}}": tok.accent_cobalt,
         "{{ACCENT_LAVENDER}}": tok.accent_lavender,
-        "{{ACCENT_SUBTLE}}": tok.accent_subtle,
-        "{{ACCENT_BORDER}}": tok.accent_border,
+        "{{ACCENT_SUBTLE}}": _rgba_str(tok.accent_primary, 48 if not is_light else 30),
+        "{{ACCENT_BORDER}}": _rgba_str(tok.accent_primary, 115 if not is_light else 85),
         "{{RADIUS_SM}}": f"{tok.radius_sm}px",
         "{{RADIUS_MD}}": f"{tok.radius_md}px",
         "{{RADIUS_LG}}": f"{tok.radius_lg}px",
-        "{{RADIUS_STAGE}}": f"{tok.radius_lg + 3}px",
+        "{{RADIUS_STAGE}}": f"{tok.radius_lg + 4}px",
         "{{INPUT_PAD}}": f"{pad_v}px {pad_h}px",
         "{{SCROLL_W}}": f"{scroll_w}px",
-        "{{SELECTION_BG}}": _rgba_str(tok.accent_primary, 95),
-        "{{HANDLE_BG}}": tok.border_control,
+        "{{SELECTION_BG}}": _rgba_str(tok.accent_primary, 105),
+        "{{HANDLE_BG}}": border_ctrl,
         "{{HANDLE_HOVER}}": tok.text_muted,
+        "{{MENU_BG}}": f"rgba(255, 255, 255, 238)" if is_light else f"rgba(18, 23, 38, 235)",
     }
     qss = raw
     for placeholder, val in replacements.items():
@@ -530,6 +647,10 @@ class ThemeManager(QObject):
             font_family=getattr(settings, "font_family", "auto"),
             font_size_pt=getattr(settings, "font_size_pt", 10.0),
             reduced_motion=getattr(settings, "reduced_motion", False),
+            glass_style=getattr(settings, "glass_style", "liquid"),
+            glass_intensity=getattr(settings, "glass_intensity", 72),
+            ambient_aurora=getattr(settings, "ambient_aurora", True),
+            specular_highlights=getattr(settings, "specular_highlights", True),
         )
         font_override = getattr(settings, "font_family", "auto")
         self._tokens = tokens

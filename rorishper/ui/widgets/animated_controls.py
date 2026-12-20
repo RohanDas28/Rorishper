@@ -991,6 +991,70 @@ class _FloatingStyleCard(QWidget):
             tag = QRectF(cx - 22.0, ocy + orb_r + 3.0, 44.0, 7.0)
             painter.setBrush(QColor("#E2E6F2" if is_light else "#1D2335"))
             painter.drawRoundedRect(tag, 3.5, 3.5)
+        elif self.value == "Liquid Prism":
+            pw, ph = 92.0, 22.0
+            pill = QRectF(cx - pw / 2.0, cy - ph / 2.0, pw, ph)
+            painter.setPen(QPen(QColor("#38BDF8"), 1.15))
+            painter.setBrush(mini_surface)
+            painter.drawRoundedRect(pill, 6.5, 6.5)
+            # Small diamond gem
+            gx, gy = pill.left() + 10.0, cy
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#38BDF8"))
+            painter.drawPolygon([QPointF(gx, gy - 3.5), QPointF(gx + 3.5, gy), QPointF(gx, gy + 3.5), QPointF(gx - 3.5, gy)])
+            for idx, h in enumerate((4.0, 9.0, 6.0, 10.5, 7.0, 4.5)):
+                bx = pill.left() + 20.0 + idx * 4.5
+                painter.setBrush(accent)
+                painter.drawRoundedRect(QRectF(bx, cy - h / 2.0, 2.3, h), 1.1, 1.1)
+            painter.setBrush(mini_muted)
+            painter.drawRoundedRect(QRectF(pill.left() + 52.0, cy - 1.5, 29.0, 3.0), 1.5, 1.5)
+        elif self.value == "Crystal Notch":
+            nw, nh = 74.0, 17.0
+            notch = QRectF(cx - nw / 2.0, cy - nh / 2.0, nw, nh)
+            painter.setPen(QPen(accent, 1.0))
+            painter.setBrush(QColor("#0F1320" if not is_light else "#FFFFFF"))
+            painter.drawRoundedRect(notch, nh / 2.0, nh / 2.0)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(accent)
+            painter.drawEllipse(QPointF(notch.left() + 9.0, cy), 2.2, 2.2)
+            painter.setBrush(mini_muted)
+            painter.drawRoundedRect(QRectF(notch.left() + 16.0, cy - 1.5, 24.0, 3.0), 1.5, 1.5)
+            for idx, h in enumerate((4.0, 7.5, 5.0, 6.5)):
+                bx = notch.right() - 22.0 + idx * 4.2
+                painter.setBrush(accent)
+                painter.drawRoundedRect(QRectF(bx, cy - h / 2.0, 2.1, h), 1.0, 1.0)
+        elif self.value == "Pulse Ring":
+            ocy = cy - 4.0
+            for rr, a in ((16.5, 55), (12.5, 100)):
+                ring = QColor(accent)
+                ring.setAlpha(a)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(ring, 1.0))
+                painter.drawEllipse(QPointF(cx, ocy), rr, rr)
+            painter.setPen(QPen(accent, 1.1))
+            painter.setBrush(mini_surface)
+            painter.drawEllipse(QPointF(cx, ocy), 9.0, 9.0)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(accent)
+            painter.drawEllipse(QPointF(cx, ocy), 3.6, 3.6)
+            tag = QRectF(cx - 20.0, ocy + 14.5, 40.0, 6.5)
+            painter.setBrush(QColor("#E2E6F2" if is_light else "#1D2335"))
+            painter.drawRoundedRect(tag, 3.2, 3.2)
+        elif self.value == "Glass Bar":
+            bw, bh = 98.0, 18.0
+            bar = QRectF(cx - bw / 2.0, cy - bh / 2.0, bw, bh)
+            painter.setPen(QPen(accent, 1.0))
+            painter.setBrush(mini_surface)
+            painter.drawRoundedRect(bar, bh / 2.0, bh / 2.0)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(accent)
+            painter.drawEllipse(QPointF(bar.left() + 8.0, cy), 2.0, 2.0)
+            for idx, h in enumerate((3.0, 5.5, 8.5, 6.0, 9.5, 7.0, 10.0, 6.0, 8.0, 5.0, 3.0)):
+                bx = bar.left() + 15.0 + idx * 4.7
+                painter.setBrush(accent)
+                painter.drawRoundedRect(QRectF(bx, cy - h / 2.0, 2.2, h), 1.1, 1.1)
+            painter.setBrush(mini_muted)
+            painter.drawRoundedRect(QRectF(bar.right() - 26.0, cy - 1.5, 18.0, 3.0), 1.5, 1.5)
         else:  # Aurora Pill
             pw, ph = 92.0, 20.0
             pill = QRectF(cx - pw / 2.0, cy - ph / 2.0, pw, ph)
@@ -1068,7 +1132,7 @@ class _FloatingStyleCard(QWidget):
 
 
 class FloatingWidgetStyleSelector(QWidget):
-    """Row of interactive miniature preview cards for choosing the floating widget style."""
+    """2x4 grid of interactive miniature preview cards for choosing the floating widget style."""
 
     selection_changed = Signal(str)
 
@@ -1077,20 +1141,28 @@ class FloatingWidgetStyleSelector(QWidget):
     ):
         super().__init__(parent)
         self._cards: dict[str, _FloatingStyleCard] = {}
-        layout = QHBoxLayout(self)
+        from PySide6.QtWidgets import QGridLayout
+
+        layout = QGridLayout(self)
         layout.setContentsMargins(0, 4, 0, 2)
-        layout.setSpacing(10)
+        layout.setHorizontalSpacing(10)
+        layout.setVerticalSpacing(10)
 
         specs = (
             ("Aurora Pill", "Aurora Pill", "Signature glass bar"),
             ("Compact Capsule", "Compact", "Minimal micro-pill"),
             ("Spectrum Dock", "Spectrum Dock", "Studio wave & timer"),
             ("Halo Orb", "Halo Orb", "Radial voice orb"),
+            ("Liquid Prism", "Liquid Prism", "Iridescent crystal"),
+            ("Crystal Notch", "Crystal Notch", "Dynamic island pill"),
+            ("Pulse Ring", "Pulse Ring", "Concentric ripples"),
+            ("Glass Bar", "Glass Bar", "Wide cinema acrylic"),
         )
-        for val, title, sub in specs:
+        for idx, (val, title, sub) in enumerate(specs):
             card = _FloatingStyleCard(val, title, sub, self)
             card.clicked.connect(self._on_card_clicked)
-            layout.addWidget(card, 1)
+            row, col = divmod(idx, 4)
+            layout.addWidget(card, row, col)
             self._cards[val] = card
 
         self.set_selected(selected_value, animate=False)

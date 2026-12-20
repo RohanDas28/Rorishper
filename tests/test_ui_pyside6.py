@@ -138,7 +138,16 @@ class PySide6UITests(unittest.TestCase):
     def test_floating_overlay_styles_positions_interrupt_and_opaque_fallback(self) -> None:
         for fallback in (False, True):
             overlay = FloatingOverlay(force_opaque_fallback=fallback)
-            for ov_style in ("aurora_pill", "compact_capsule", "spectrum_dock", "halo_orb"):
+            for ov_style in (
+                "aurora_pill",
+                "compact_capsule",
+                "spectrum_dock",
+                "halo_orb",
+                "liquid_prism",
+                "crystal_notch",
+                "pulse_ring",
+                "glass_bar",
+            ):
                 for pos in ("bottom_center", "top_center", "bottom_right"):
                     overlay.show_status(
                         "Listening · release to finish",

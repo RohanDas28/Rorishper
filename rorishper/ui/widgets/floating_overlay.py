@@ -1,4 +1,4 @@
-"""Frameless, translucent, focus-safe floating recording indicator with 4 styles, multi-monitor & snap support."""
+"""Frameless, translucent, liquid-crystal floating recording indicator with 8 styles & smooth animations."""
 
 from __future__ import annotations
 
@@ -43,6 +43,10 @@ _STYLE_DIMENSIONS: dict[str, tuple[int, int]] = {
     "compact_capsule": (244, 62),
     "spectrum_dock": (364, 96),
     "halo_orb": (196, 138),
+    "liquid_prism": (428, 78),
+    "crystal_notch": (308, 60),
+    "pulse_ring": (176, 132),
+    "glass_bar": (468, 68),
 }
 
 
@@ -138,7 +142,8 @@ class FloatingOverlay(QWidget):
         self._opacity_setting: float = 0.96
         self._always_on_top: bool = True
         self._show_border: bool = True
-        self._background_style: str = "frosted"  # "frosted" | "solid" | "translucent"
+        self._background_style: str = "liquid"  # "liquid" | "acrylic" | "frosted" | "solid" | "translucent"
+        self._ripple_progress: float = 1.0
         self._accent_override: str = ""
         self._anim_style_override: str = ""
         self._compact_mode: bool = False
@@ -256,6 +261,14 @@ class FloatingOverlay(QWidget):
             style_key = "spectrum_dock"
         elif "orb" in style_raw or "halo" in style_raw:
             style_key = "halo_orb"
+        elif "prism" in style_raw or "liquid" in style_raw:
+            style_key = "liquid_prism"
+        elif "notch" in style_raw or "island" in style_raw:
+            style_key = "crystal_notch"
+        elif "ring" in style_raw or "pulse" in style_raw:
+            style_key = "pulse_ring"
+        elif "glass bar" in style_raw or "cinema" in style_raw:
+            style_key = "glass_bar"
         else:
             style_key = "aurora_pill"
 
@@ -263,7 +276,7 @@ class FloatingOverlay(QWidget):
         self._opacity_setting = max(0.4, min(1.0, float(cfg.get("opacity", 0.96))))
         self._always_on_top = bool(cfg.get("always_on_top", True))
         self._show_border = bool(cfg.get("show_border", True))
-        self._background_style = str(cfg.get("background_style", "frosted")).lower()
+        self._background_style = str(cfg.get("background_style", "liquid")).lower()
         self._accent_override = str(cfg.get("accent_color", "") or "")
         anim_raw = str(cfg.get("animation_style", "") or "").lower()
         if "bar" in anim_raw or "capsule" in anim_raw:
@@ -316,7 +329,7 @@ class FloatingOverlay(QWidget):
         return -1.0 if self._overlay_position == "top_center" else 1.0
 
     def _min_scale(self) -> float:
-        return 0.78 if self._overlay_style == "halo_orb" else 0.92
+        return 0.78 if self._overlay_style in ("halo_orb", "pulse_ring") else 0.90
 
     def _apply_opaque_mask(self) -> None:
         pad = float(self._shadow_pad)
@@ -324,7 +337,7 @@ class FloatingOverlay(QWidget):
         h = float(self._base_h)
         s = self._scale
 
-        if self._overlay_style == "halo_orb":
+        if self._overlay_style in ("halo_orb", "pulse_ring"):
             orb_d = int(round(72 * s))
             orb_x = int(round((w * s - orb_d) / 2.0))
             orb_y = int(round(18 * s))
@@ -339,11 +352,14 @@ class FloatingOverlay(QWidget):
             return
 
         body = QRectF(pad * s, pad * s, (w - 2 * pad) * s, (h - 2 * pad) * s)
-        rad = (
-            (16.0 * s)
-            if self._overlay_style == "spectrum_dock"
-            else body.height() / 2.0
-        )
+        if self._overlay_style == "spectrum_dock":
+            rad = 16.0 * s
+        elif self._overlay_style == "liquid_prism":
+            rad = 18.0 * s
+        elif self._overlay_style == "crystal_notch":
+            rad = body.height() * 0.46
+        else:
+            rad = body.height() / 2.0
         path = QPainterPath()
         path.addRoundedRect(body, rad, rad)
         self.setMask(QRegion(path.toFillPolygon().toPolygon()))
@@ -436,6 +452,8 @@ class FloatingOverlay(QWidget):
 
         prev_state = self._state
         self._state = mode
+        if mode != prev_state or not self.isVisible():
+            self._ripple_progress = 0.0
         self._style_key = self._anim_style_override or style_key
         self._preview_active = preview
 
@@ -477,8 +495,8 @@ class FloatingOverlay(QWidget):
 
             if not Palette.REDUCED_MOTION:
                 self._fade_anim.stop()
-                self._fade_anim.setDuration(200)
-                self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+                self._fade_anim.setDuration(260)
+                self._fade_anim.setEasingCurve(QEasingCurve.Type.OutBack)
                 self._fade_anim.setStartValue(self._anim_opacity)
                 self._fade_anim.setEndValue(1.0)
                 self._fade_anim.start()
@@ -519,12 +537,14 @@ class FloatingOverlay(QWidget):
         self.hide()
 
     def _on_anim_progress(self, value) -> None:
-        p = max(0.0, min(1.0, float(value)))
+        raw_p = float(value)
+        p = max(0.0, min(1.0, raw_p))
         self._anim_opacity = p
         min_s = self._min_scale()
-        self._anim_scale = min_s + (1.0 - min_s) * p
-        dist = 10.0 if self._fading_out else 14.0
-        self._slide_offset = (1.0 - p) * dist * self._slide_direction()
+        # Allow subtle OutBack spring overshoot on scale when entering
+        self._anim_scale = min_s + (1.0 - min_s) * raw_p
+        dist = 10.0 if self._fading_out else 16.0
+        self._slide_offset = (1.0 - raw_p) * dist * self._slide_direction()
         self.move(
             self._base_pos.x(), int(round(self._base_pos.y() + self._slide_offset))
         )
@@ -565,6 +585,8 @@ class FloatingOverlay(QWidget):
         )
         if self._text_blend < 1.0:
             self._text_blend = min(1.0, self._text_blend + dt * 7.5)
+        if self._ripple_progress < 1.0:
+            self._ripple_progress = min(1.0, self._ripple_progress + dt * 2.1)
 
         self.update()
 
@@ -616,16 +638,20 @@ class FloatingOverlay(QWidget):
 
     def _show_context_menu(self, global_pos: QPoint) -> None:
         menu = QMenu(self)
-        for label in ("Aurora Pill", "Compact Capsule", "Spectrum Dock", "Halo Orb"):
+        key_map = {
+            "Aurora Pill": "aurora_pill",
+            "Compact Capsule": "compact_capsule",
+            "Spectrum Dock": "spectrum_dock",
+            "Halo Orb": "halo_orb",
+            "Liquid Prism": "liquid_prism",
+            "Crystal Notch": "crystal_notch",
+            "Pulse Ring": "pulse_ring",
+            "Glass Bar": "glass_bar",
+        }
+        for label, key in key_map.items():
             act = QAction(label, menu)
             act.setCheckable(True)
-            key_map = {
-                "Aurora Pill": "aurora_pill",
-                "Compact Capsule": "compact_capsule",
-                "Spectrum Dock": "spectrum_dock",
-                "Halo Orb": "halo_orb",
-            }
-            act.setChecked(self._overlay_style == key_map[label])
+            act.setChecked(self._overlay_style == key)
             act.triggered.connect(
                 lambda _=False, s=label: self.style_change_requested.emit(s)
             )
@@ -647,49 +673,133 @@ class FloatingOverlay(QWidget):
         phase: float,
     ) -> None:
         is_light = Palette.is_light()
+        bg_style = self._background_style
         if self._translucent_ok:
-            rms_boost = self._smooth_rms * 18.0 if self._state == "listening" else 0.0
-            shadow_rgb = (18, 24, 42) if is_light else (6, 8, 14)
+            rms_boost = self._smooth_rms * 24.0 if self._state == "listening" else 0.0
+            shadow_rgb = (22, 30, 52) if is_light else (4, 6, 12)
             for spread, alpha in (
-                (5.0, 10 if is_light else 14),
-                (3.0, 18 if is_light else 28),
-                (1.2, 28 if is_light else 46),
+                (6.0, 9 if is_light else 14),
+                (3.5, 16 if is_light else 26),
+                (1.4, 24 if is_light else 42),
             ):
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(*shadow_rgb, alpha))
                 painter.drawRoundedRect(
-                    body_rect.adjusted(-spread, -spread + 1.5, spread, spread + 2.5),
+                    body_rect.adjusted(-spread, -spread + 1.5, spread, spread + 2.8),
                     radius + spread,
                     radius + spread,
                 )
-            if self._state in ("listening", "transcribing", "done"):
+            if self._state in ("listening", "transcribing", "refining", "done"):
                 halo = QColor(self._cur_accent)
-                halo.setAlpha(int(18 + rms_boost))
+                halo.setAlpha(int(20 + rms_boost))
                 painter.setBrush(halo)
                 painter.drawRoundedRect(
-                    body_rect.adjusted(-2.5, -2.5, 2.5, 2.5),
-                    radius + 2.5,
-                    radius + 2.5,
+                    body_rect.adjusted(-3.0, -3.0, 3.0, 3.0),
+                    radius + 3.0,
+                    radius + 3.0,
+                )
+            # Expanding liquid ripple wave on state transitions
+            if self._ripple_progress < 0.99 and not Palette.REDUCED_MOTION:
+                rp = self._ripple_progress
+                exp = 2.0 + rp * 10.5
+                rcol = QColor(self._cur_accent)
+                rcol.setAlpha(int((1.0 - rp) * 105))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(rcol, 1.8 * (1.0 - rp * 0.5)))
+                painter.drawRoundedRect(
+                    body_rect.adjusted(-exp, -exp, exp, exp),
+                    radius + exp,
+                    radius + exp,
                 )
 
-        if not self._translucent_ok or self._background_style == "solid":
+        if not self._translucent_ok or bg_style == "solid":
             fill_alpha = 255
-        elif self._background_style == "translucent":
-            fill_alpha = 205
-        else:
-            fill_alpha = 244
+        elif bg_style == "translucent":
+            fill_alpha = 185
+        elif bg_style == "acrylic":
+            fill_alpha = 218
+        elif bg_style == "liquid":
+            fill_alpha = 212
+        else:  # frosted
+            fill_alpha = 236
+
+        clip = QPainterPath()
+        clip.addRoundedRect(body_rect, radius, radius)
 
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(
-            QColor(255, 255, 255, fill_alpha)
-            if is_light
-            else QColor(16, 20, 30, fill_alpha)
-        )
-        painter.drawRoundedRect(body_rect, radius, radius)
+        if bg_style in ("liquid", "acrylic") and self._translucent_ok:
+            surf = QLinearGradient(
+                body_rect.left(), body_rect.top(), body_rect.right(), body_rect.bottom()
+            )
+            if is_light:
+                surf.setColorAt(0.0, QColor(255, 255, 255, min(252, fill_alpha + 24)))
+                surf.setColorAt(0.55, QColor(244, 248, 255, fill_alpha))
+                surf.setColorAt(1.0, QColor(232, 239, 252, max(160, fill_alpha - 16)))
+            else:
+                surf.setColorAt(0.0, QColor(32, 40, 66, min(245, fill_alpha + 14)))
+                surf.setColorAt(0.5, QColor(16, 22, 38, fill_alpha))
+                surf.setColorAt(1.0, QColor(12, 16, 28, min(245, fill_alpha + 8)))
+            painter.setBrush(surf)
+            painter.drawRoundedRect(body_rect, radius, radius)
+
+            # Subtle chromatic liquid sheen inside the glass
+            painter.save()
+            painter.setClipPath(clip)
+            ca = QColor(self._cur_accent)
+            ca.setAlpha(34 if self._state == "listening" else 20)
+            cx = body_rect.left() + body_rect.width() * (
+                0.5 + 0.34 * math.sin(phase * 1.15)
+            )
+            liquid_glow = QRadialGradient(
+                QPointF(cx, body_rect.top() + body_rect.height() * 0.2),
+                max(body_rect.width() * 0.55, 68.0),
+            )
+            liquid_glow.setColorAt(0.0, ca)
+            liquid_glow.setColorAt(1.0, QColor(ca.red(), ca.green(), ca.blue(), 0))
+            painter.setBrush(liquid_glow)
+            painter.drawRect(body_rect)
+
+            # Animated top-edge crystalline specular highlight sweep
+            if bg_style == "liquid" and not Palette.REDUCED_MOTION:
+                sweep_x = body_rect.left() + (
+                    ((phase * 0.36) % 1.6) - 0.3
+                ) * body_rect.width()
+                spec = QLinearGradient(
+                    sweep_x - 48.0, body_rect.top(), sweep_x + 48.0, body_rect.bottom()
+                )
+                spec.setColorAt(0.0, QColor(255, 255, 255, 0))
+                spec.setColorAt(
+                    0.5, QColor(255, 255, 255, 38 if not is_light else 115)
+                )
+                spec.setColorAt(1.0, QColor(255, 255, 255, 0))
+                painter.setBrush(spec)
+                painter.drawRect(body_rect)
+
+            # Soft glass top inner reflection line
+            top_gloss = QLinearGradient(
+                body_rect.left(),
+                body_rect.top(),
+                body_rect.left(),
+                body_rect.top() + min(22.0, body_rect.height() * 0.44),
+            )
+            top_gloss.setColorAt(
+                0.0, QColor(255, 255, 255, 130 if is_light else 36)
+            )
+            top_gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
+            painter.setBrush(top_gloss)
+            painter.drawRect(body_rect)
+            painter.restore()
+        else:
+            painter.setBrush(
+                QColor(255, 255, 255, fill_alpha)
+                if is_light
+                else QColor(16, 20, 30, fill_alpha)
+            )
+            painter.drawRoundedRect(body_rect, radius, radius)
 
         if self._show_border or self._reposition_unlocked:
             border_grad = QLinearGradient(
-                body_rect.left(), body_rect.top(), body_rect.right(), body_rect.top()
+                body_rect.left(), body_rect.top(), body_rect.right(), body_rect.bottom()
             )
             if self._reposition_unlocked:
                 border_grad.setColorAt(0.0, QColor(Palette.ACCENT_PRIMARY))
@@ -699,14 +809,24 @@ class FloatingOverlay(QWidget):
                 border_grad.setColorAt(1.0, QColor(Palette.ACCENT_COBALT))
             elif self._state in ("loading", "waking"):
                 sweep = 0.5 + 0.5 * math.sin(phase * 3.0)
-                border_grad.setColorAt(0.0, QColor(240, 168, 66, 175))
+                border_grad.setColorAt(0.0, QColor(240, 168, 66, 190))
                 border_grad.setColorAt(
                     max(0.15, min(0.85, sweep)), QColor(Palette.ACCENT_LAVENDER)
                 )
-                border_grad.setColorAt(1.0, QColor(240, 168, 66, 175))
+                border_grad.setColorAt(1.0, QColor(240, 168, 66, 190))
             elif self._state == "error":
                 border_grad.setColorAt(0.0, QColor(Palette.STATE_ERROR))
                 border_grad.setColorAt(1.0, QColor(Palette.ACCENT_PRIMARY))
+            elif bg_style == "liquid":
+                shift = 0.5 + 0.34 * math.sin(phase * 2.2)
+                c0 = QColor(255, 255, 255, 200 if is_light else 115)
+                c1 = QColor(self._cur_accent)
+                c1.setAlpha(225)
+                c2 = QColor(Palette.ACCENT_LAVENDER)
+                c2.setAlpha(205)
+                border_grad.setColorAt(0.0, c0)
+                border_grad.setColorAt(max(0.12, min(0.88, shift)), c1)
+                border_grad.setColorAt(1.0, c2)
             else:
                 shift = 0.5 + 0.30 * math.sin(phase * 2.2)
                 c0 = QColor(Palette.ACCENT_COBALT)
@@ -1058,6 +1178,209 @@ class FloatingOverlay(QWidget):
                 elided,
             )
 
+    def _paint_liquid_prism(self, painter: QPainter, phase: float) -> None:
+        """Faceted liquid-crystal bar with iridescent sliding shimmer and floating prism node."""
+        pad = float(self._shadow_pad)
+        body = QRectF(pad, pad, self._base_w - 2 * pad, self._base_h - 2 * pad)
+        rad = 18.0
+        self._paint_shadow_and_surface(painter, body, rad, phase)
+
+        # Iridescent subtle diagonal prism highlight strip
+        if self._translucent_ok:
+            prism = QLinearGradient(
+                body.left(), body.top(), body.right(), body.bottom()
+            )
+            prism.setColorAt(0.0, QColor(56, 189, 248, 34))
+            prism.setColorAt(0.5, QColor(self._cur_accent.red(), self._cur_accent.green(), self._cur_accent.blue(), 18))
+            prism.setColorAt(1.0, QColor(244, 114, 182, 30))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(prism)
+            painter.drawRoundedRect(body.adjusted(2, 2, -2, -2), rad - 2, rad - 2)
+
+        cur_x = body.left() + 18.0
+        cy = body.center().y()
+        # Faceted diamond status gem
+        gem_r = 5.5 + (self._smooth_rms * 2.0 if self._state == "listening" else 0.0)
+        gem = QPainterPath()
+        gem.moveTo(cur_x + gem_r, cy - gem_r)
+        gem.lineTo(cur_x + gem_r * 2.0, cy)
+        gem.lineTo(cur_x + gem_r, cy + gem_r)
+        gem.lineTo(cur_x, cy)
+        gem.closeSubpath()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._cur_accent)
+        painter.drawPath(gem)
+        cur_x += gem_r * 2.0 + 13.0
+
+        if self._elem_visualizer:
+            viz_w = 112.0
+            viz_rect = QRectF(cur_x, body.top() + 9.0, viz_w, body.height() - 18.0)
+            paint_visualizer(
+                painter,
+                viz_rect,
+                style=self._style_key,
+                state=self._state,
+                phase=phase,
+                rms=self._smooth_rms,
+                num_bars=11,
+            )
+            cur_x = viz_rect.right() + 14.0
+
+        if self._elem_status_text:
+            max_w = max(24.0, body.right() - 18.0 - cur_x)
+            self._draw_crossfading_text(
+                painter,
+                QRectF(cur_x, body.top(), max_w, body.height()),
+                self._text_font,
+                self._text_metrics,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            )
+
+    def _paint_crystal_notch(self, painter: QPainter, phase: float) -> None:
+        """Dynamic-Island-inspired compact crystal notch with flanking wave & status indicator."""
+        pad = float(self._shadow_pad)
+        body = QRectF(pad, pad, self._base_w - 2 * pad, self._base_h - 2 * pad)
+        rad = body.height() * 0.48
+        self._paint_shadow_and_surface(painter, body, rad, phase)
+
+        cy = body.center().y()
+        self._draw_status_dot(painter, body.left() + 18.0, cy, phase)
+
+        if self._elem_status_text:
+            short_map = {
+                "listening": "Listening",
+                "waking": "Waking…",
+                "loading": "Loading…",
+                "transcribing": "Transcribing…",
+                "refining": "Refining…",
+                "done": "Done",
+                "error": "Error",
+            }
+            caption = short_map.get(self._state, self._text)
+            tx = body.left() + 33.0
+            viz_reserve = 74.0 if self._elem_visualizer else 14.0
+            max_w = max(32.0, body.right() - viz_reserve - tx)
+            painter.setFont(self._small_font)
+            painter.setPen(QColor(Palette.TEXT_PRIMARY))
+            elided = self._small_metrics.elidedText(
+                caption, Qt.TextElideMode.ElideRight, max_w
+            )
+            painter.drawText(
+                QRectF(tx, body.top(), max_w, body.height()),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                elided,
+            )
+
+        if self._elem_visualizer:
+            viz_rect = QRectF(body.right() - 68.0, body.top() + 7.0, 54.0, body.height() - 14.0)
+            paint_visualizer(
+                painter,
+                viz_rect,
+                style=self._style_key,
+                state=self._state,
+                phase=phase,
+                rms=self._smooth_rms,
+                num_bars=6,
+            )
+
+    def _paint_pulse_ring(self, painter: QPainter, phase: float) -> None:
+        """Ultra-minimal concentric liquid glass rings radiating outward with live audio."""
+        w = float(self._base_w)
+        orb_d = 68.0
+        cx = w / 2.0
+        cy = 18.0 + orb_d / 2.0
+        r = orb_d / 2.0
+
+        if self._translucent_ok and not Palette.REDUCED_MOTION:
+            for idx in range(3):
+                prog = ((phase * 0.85) + idx * 0.33) % 1.0
+                rr = r + 2.0 + prog * (11.0 + 10.0 * self._smooth_rms)
+                col = QColor(self._cur_accent)
+                col.setAlpha(int((1.0 - prog) * (95 if self._state == "listening" else 42)))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(col, 1.4))
+                painter.drawEllipse(QPointF(cx, cy), rr, rr)
+
+        orb_rect = QRectF(cx - r, cy - r, orb_d, orb_d)
+        self._paint_shadow_and_surface(painter, orb_rect, r, phase)
+
+        # Glowing liquid core
+        core_r = 12.0 + (7.0 * self._smooth_rms if self._state == "listening" else 2.0 * math.sin(phase * 3.0))
+        core_grad = QRadialGradient(QPointF(cx, cy), core_r * 1.65)
+        c1 = QColor(self._cur_accent)
+        c1.setAlpha(215)
+        c2 = QColor(Palette.ACCENT_LAVENDER)
+        c2.setAlpha(0)
+        core_grad.setColorAt(0.0, c1)
+        core_grad.setColorAt(1.0, c2)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(core_grad)
+        painter.drawEllipse(QPointF(cx, cy), core_r * 1.65, core_r * 1.65)
+
+        painter.setBrush(QColor(255, 255, 255, 210))
+        painter.drawEllipse(QPointF(cx, cy), 4.5, 4.5)
+
+        if self._elem_status_text:
+            tag_w, tag_h = 132.0, 22.0
+            tag_rect = QRectF((w - tag_w) / 2.0, cy + r + 10.0, tag_w, tag_h)
+            self._paint_shadow_and_surface(painter, tag_rect, tag_h / 2.0, phase)
+            short_map = {
+                "listening": "Listening",
+                "waking": "Waking…",
+                "loading": "Loading…",
+                "transcribing": "Transcribing…",
+                "refining": "Refining…",
+                "done": "Done",
+                "error": "Error",
+            }
+            caption = short_map.get(self._state, self._text)
+            painter.setFont(self._small_font)
+            painter.setPen(QColor(Palette.TEXT_PRIMARY))
+            painter.drawText(tag_rect, Qt.AlignmentFlag.AlignCenter, caption)
+
+    def _paint_glass_bar(self, painter: QPainter, phase: float) -> None:
+        """Cinema-grade wide frosted acrylic bar with centered symmetric liquid visualizer."""
+        pad = float(self._shadow_pad)
+        body = QRectF(pad, pad, self._base_w - 2 * pad, self._base_h - 2 * pad)
+        rad = body.height() / 2.0
+        self._paint_shadow_and_surface(painter, body, rad, phase)
+
+        cy = body.center().y()
+        self._draw_status_dot(painter, body.left() + 20.0, cy, phase)
+
+        if self._elem_visualizer:
+            viz_w = body.width() - (170.0 if self._elem_status_text else 60.0)
+            viz_x = body.left() + 36.0
+            viz_rect = QRectF(viz_x, body.top() + 7.0, max(80.0, viz_w), body.height() - 14.0)
+            paint_visualizer(
+                painter,
+                viz_rect,
+                style=self._style_key,
+                state=self._state,
+                phase=phase,
+                rms=self._smooth_rms,
+                num_bars=21,
+            )
+
+        if self._elem_status_text:
+            short_map = {
+                "listening": "Listening",
+                "waking": "Waking…",
+                "loading": "Loading…",
+                "transcribing": "Transcribing…",
+                "refining": "Refining…",
+                "done": "Done",
+                "error": "Error",
+            }
+            caption = short_map.get(self._state, self._text)
+            painter.setFont(self._small_font)
+            painter.setPen(QColor(Palette.TEXT_PRIMARY))
+            painter.drawText(
+                QRectF(body.right() - 122.0, body.top(), 102.0, body.height()),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                caption,
+            )
+
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -1081,6 +1404,14 @@ class FloatingOverlay(QWidget):
             self._paint_spectrum_dock(painter, phase)
         elif self._overlay_style == "halo_orb":
             self._paint_halo_orb(painter, phase)
+        elif self._overlay_style == "liquid_prism":
+            self._paint_liquid_prism(painter, phase)
+        elif self._overlay_style == "crystal_notch":
+            self._paint_crystal_notch(painter, phase)
+        elif self._overlay_style == "pulse_ring":
+            self._paint_pulse_ring(painter, phase)
+        elif self._overlay_style == "glass_bar":
+            self._paint_glass_bar(painter, phase)
         else:
             self._paint_aurora_pill(painter, phase)
 

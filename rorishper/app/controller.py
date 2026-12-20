@@ -412,6 +412,12 @@ class AppController(QObject):
         app_p = self.window.appearance_page
         app_p.theme_mode_changed.connect(self._on_theme_mode_changed)
         app_p.accent_color_changed.connect(self._on_accent_color_changed)
+        app_p.glass_style_changed.connect(self._on_glass_style_changed)
+        app_p.glass_intensity_changed.connect(self._on_glass_intensity_changed)
+        app_p.ambient_aurora_toggled.connect(self._on_ambient_aurora_toggled)
+        app_p.specular_highlights_toggled.connect(
+            self._on_specular_highlights_toggled
+        )
         app_p.ui_density_changed.connect(self._on_ui_density_changed)
         app_p.corner_radius_changed.connect(self._on_corner_radius_changed)
         app_p.font_size_changed.connect(self._on_font_size_changed)
@@ -1289,6 +1295,22 @@ class AppController(QObject):
 
     def _on_accent_color_changed(self, hex_col: str) -> None:
         self.settings.update(accent_color=hex_col)
+        self._apply_theme_from_settings(emit_refresh=True)
+
+    def _on_glass_style_changed(self, style: str) -> None:
+        self.settings.update(glass_style=style)
+        self._apply_theme_from_settings(emit_refresh=True)
+
+    def _on_glass_intensity_changed(self, val: int) -> None:
+        self.settings.update(glass_intensity=int(val))
+        self._apply_theme_from_settings(emit_refresh=True)
+
+    def _on_ambient_aurora_toggled(self, enabled: bool) -> None:
+        self.settings.update(ambient_aurora=bool(enabled))
+        self._apply_theme_from_settings(emit_refresh=True)
+
+    def _on_specular_highlights_toggled(self, enabled: bool) -> None:
+        self.settings.update(specular_highlights=bool(enabled))
         self._apply_theme_from_settings(emit_refresh=True)
 
     def _on_ui_density_changed(self, density: str) -> None:

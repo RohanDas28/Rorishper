@@ -79,6 +79,25 @@ OVERLAY_STYLES: tuple[str, ...] = (
     "Compact Capsule",
     "Spectrum Dock",
     "Halo Orb",
+    "Liquid Prism",
+    "Crystal Notch",
+    "Pulse Ring",
+    "Glass Bar",
+)
+
+OVERLAY_BG_STYLES: tuple[tuple[str, str], ...] = (
+    ("liquid", "Liquid Crystal"),
+    ("acrylic", "Frosted Acrylic"),
+    ("frosted", "Frosted Glass"),
+    ("translucent", "Translucent"),
+    ("solid", "Solid Surface"),
+)
+
+GLASS_STYLES: tuple[tuple[str, str], ...] = (
+    ("liquid", "Liquid"),
+    ("acrylic", "Acrylic"),
+    ("crystal", "Crystal"),
+    ("solid", "Matte"),
 )
 
 OVERLAY_POSITIONS: tuple[tuple[str, str], ...] = (
@@ -175,11 +194,13 @@ HISTORY_RETENTION_OPTIONS: tuple[tuple[str, str], ...] = (
 )
 
 ACCENT_PRESETS: tuple[tuple[str, str], ...] = (
-    ("Obsidian Indigo", "#7C6CF0"),
-    ("Cobalt Blue", "#4F8EF7"),
-    ("Emerald Mint", "#22C58B"),
-    ("Amber Gold", "#F0A842"),
-    ("Rose Coral", "#EF647A"),
+    ("Aurora Indigo", "#7C6CF0"),
+    ("Prismatic Cyan", "#38BDF8"),
+    ("Cobalt Ice", "#4F8EF7"),
+    ("Emerald Glass", "#22C58B"),
+    ("Violet Quartz", "#A855F7"),
+    ("Rose Quartz", "#F472B6"),
+    ("Amber Prism", "#F5A623"),
     ("Slate Mono", "#8B95AE"),
 )
 
@@ -197,7 +218,7 @@ DEFAULT_FLOATING_WIDGETS: dict[str, dict] = {
         "opacity": 0.96,
         "always_on_top": True,
         "show_border": True,
-        "background_style": "frosted",  # "frosted" | "solid" | "translucent"
+        "background_style": "liquid",  # "liquid" | "acrylic" | "frosted" | "solid" | "translucent"
         "accent_color": "",  # empty = follow app accent
         "animation_style": "",  # empty = follow app animation style
         "compact_mode": False,
@@ -268,6 +289,10 @@ DEFAULTS: dict = {
     "refinement_auto_format_lists": True,
     "history_retention": "session",
     "accent_color": "#7C6CF0",
+    "glass_style": "liquid",
+    "glass_intensity": 72,
+    "ambient_aurora": True,
+    "specular_highlights": True,
     "ui_density": "comfortable",
     "corner_radius": "balanced",
     "font_size_pt": 10.0,
