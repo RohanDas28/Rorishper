@@ -57,6 +57,23 @@ a = Analysis(
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
+# Deduplicate NVIDIA DLLs that PyInstaller hooks also pull into nvidia/*/bin/,
+# keeping the top-level _internal/*.dll copy so CTranslate2/ONNX always find them.
+_seen_top_dlls = {
+    entry[0].lower()
+    for entry in a.binaries
+    if "\\" not in entry[0] and "/" not in entry[0] and entry[0].lower().endswith(".dll")
+}
+_deduped_binaries = [
+    entry
+    for entry in a.binaries
+    if not (
+        entry[0].replace("\\", "/").lower().startswith("nvidia/")
+        and Path(entry[0]).name.lower() in _seen_top_dlls
+    )
+]
+a.binaries = type(a.binaries)(_deduped_binaries)
+
 exe = EXE(
     pyz,
     a.scripts,
